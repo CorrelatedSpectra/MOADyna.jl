@@ -33,8 +33,7 @@ only.
 | `reorth` | `:none` | Reorthogonalization strategy (`:none` or `:full`) |
 
 Set `min_iter`, `max_iter` and `deflate_tol` directly through `block_lanczos`
-or `correlator`. The legacy fields with those names are retained in `Defaults`
-for compatibility but are not read by the spectroscopy wrappers.
+or `correlator`.
 
 **Broadenings (FWHM, in eV)**
 
@@ -61,9 +60,6 @@ accepts either form (`DEFAULTS.Gamma_xas = 0.8` is equivalent to
     krylovdim::Int           = 200
     reorth::Symbol           = :none
     tol::Float64             = 1e-10
-    min_iter::Int            = 5
-    max_iter::Int            = 500
-    deflate_tol::Float64     = 1e-12
 
     # ---- Broadenings (FWHM, eV) -----------------------------------------
     Γ_xas::Float64           = 1.0

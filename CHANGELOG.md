@@ -5,6 +5,11 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Removed
+
+- Inactive `Defaults.min_iter`, `max_iter` and `deflate_tol` fields. Set these
+  controls directly through `block_lanczos` or `correlator`.
+
 ### Fixed
 
 - Wannier files with embedded centres no longer parse unused companion centres.

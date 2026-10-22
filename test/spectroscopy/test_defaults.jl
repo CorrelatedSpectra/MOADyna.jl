@@ -21,9 +21,6 @@
             @test d.krylovdim          == 200
             @test d.reorth             === :none
             @test d.tol                == 1e-10
-            @test d.min_iter           == 5
-            @test d.max_iter           == 500
-            @test d.deflate_tol        == 1e-12
             @test d.Γ_xas              == 1.0
             @test d.Γ_intermediate     == 1.0
             @test d.Γ_final            == 0.05
