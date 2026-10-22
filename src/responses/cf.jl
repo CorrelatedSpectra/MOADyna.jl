@@ -140,11 +140,10 @@ function _cf_grid(α::Vector{<:AbstractMatrix}, β::Vector{<:AbstractMatrix},
     shifts = nothing
     M = sum(widths)
     # Amortize dense setup only for sufficiently long, small Hermitian chains.
-    if W === ComplexF64 && ω isa AbstractVector && M <= 256 && length(ω) >= max(_HERMITIAN_GRID_MIN_POINTS, M) &&
+    if W === ComplexF64 && ω isa AbstractVector && M <= 256 &&
+       length(ω) >= max(_HERMITIAN_GRID_MIN_POINTS, M) &&
        Float64(M)*Float64(raw_block_size)^2 <= 2sum(Float64(b)^3 for b in widths) &&
-       all(a -> a isa Matrix, α) && all(k -> β[k] isa Matrix, 1:K-1) &&
-       all(a -> all(isfinite, a) && ishermitian(a), α) &&
-       all(k -> all(isfinite, β[k]), 1:K-1) && all(isfinite, R) && all(isfinite, left)
+       all(a -> a isa Matrix, α) && all(k -> β[k] isa Matrix, 1:K-1)
         shifts = W[z_at(w) for w in ω]
         _hermitian_cf_grid!(out, α, β, right, left_work, shifts, widths) && return out
     end
@@ -206,9 +205,9 @@ end
 function _hermitian_cf_grid!(out, α, β, right_work, left_work, shifts, widths)
     all(isfinite, shifts) && all(z -> !iszero(imag(z)), shifts) || return false
     M = sum(widths)
+    _moderate_pole_range(right_work, M) && _moderate_pole_range(left_work, M) || return false
     T = _build_T_K(α, β, ComplexF64)
     all(isfinite, T) && ishermitian(T) || return false
-    _moderate_pole_range(right_work, M) && _moderate_pole_range(left_work, M) || return false
     scale = max(1.0, opnorm(T, Inf), maximum(abs(real(z)) for z in shifts))
     minimum(abs(imag(z)) for z in shifts) > M*sqrt(eps(Float64))*scale || return false
     F = eigen(Hermitian(T))
