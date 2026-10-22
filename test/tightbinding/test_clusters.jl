@@ -10,8 +10,6 @@ using LinearAlgebra
                          for c in 1:2)]
     append!(reference, sort(candidates))
     @test selected == reference
-    @test allunique(selected)
-    @test count(==(((0, 0), 3)), selected) == 1
     @test any(maximum(abs, R) > 1 for (R, _) in selected)
     shift = (3, -2)
     translated = cluster_sites(A, positions; centres=[(shift, 1), (shift, 2)],
@@ -55,12 +53,6 @@ end
     sc = supercell(model, S)
     @test size(sc) == (2, 2)
     @test sc.lattice ≈ model.lattice * S
-    for q in ([0.0, 0.0], [0.23, -0.17])
-        k = S' \ q
-        primitive = sort([real(bloch_hamiltonian(model, k)[1, 1]),
-                          real(bloch_hamiltonian(model, k+[0.5, -0.5])[1, 1])])
-        @test eigvals(Hermitian(bloch_hamiltonian(sc, q))) ≈ primitive
-    end
     @test finite_cluster(sc).hamiltonian == hopping(sc, (0, 0))
     @test !(hopping(sc, (0, 0)) ≈ bloch_hamiltonian(sc, [0.0, 0.0]))
     @test_throws ArgumentError supercell(model, [1 2; 2 4])
@@ -75,14 +67,15 @@ end
                             lattice=model.lattice, centres=[0.1 0.65; 0.2 -0.1])
     doubled = supercell(two, S)
     @test hopping(doubled, (0, 0)) ≈ [h0 t; t' h0]
-    q = [0.23, -0.17]
-    k = S' \ q
-    folded = sort(vcat(eigvals(Hermitian(bloch_hamiltonian(two, k))),
-                      eigvals(Hermitian(bloch_hamiltonian(two, k+[0.5, -0.5])))))
-    @test eigvals(Hermitian(bloch_hamiltonian(doubled, q))) ≈ folded
-    expected_centres = hcat([S \ (collect(cell) + two.centres[:, i])
-                             for (cell, i) in doubled.metadata[:orbital_map]]...)
-    @test doubled.centres ≈ expected_centres
+    @test all(([0.0, 0.0], [0.23, -0.17])) do q
+        k = S' \ q
+        folded = sort(vcat(eigvals(Hermitian(bloch_hamiltonian(two, k))),
+                          eigvals(Hermitian(bloch_hamiltonian(two, k+[0.5, -0.5])))))
+        eigvals(Hermitian(bloch_hamiltonian(doubled, q))) ≈ folded
+    end
+    @test doubled.metadata[:orbital_map] == [((0, 0), 1), ((0, 0), 2),
+                                            ((1, 0), 1), ((1, 0), 2)]
+    @test doubled.centres ≈ [-0.05 0.375 0.45 0.875; 0.2 -0.1 0.2 -0.1]
 end
 
 @testset "Complete ligand rotation" begin

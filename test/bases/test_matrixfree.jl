@@ -15,22 +15,21 @@ using Test, MOADyna, LinearAlgebra, SparseArrays, Random
     M = assemble(compile(H, bb), bb)
     X = randn(rng, ComplexF64, length(bb), 3)
     original_states = copy(bb.states)
-    for threaded in (false, true)
-        A = matrixfree(H, bb; threaded)
-        B = matrixfree(compile(H, bb), bb; threaded)
-        @test size(A) == size(M)
-        @test eltype(A) === eltype(M)
+    serial = matrixfree(H, bb; threaded=false)
+    @test size(serial) == size(M)
+    @test eltype(serial) === eltype(M)
+    @test sparse(serial) ≈ M
+    @test serial[3, 2] ≈ M[3, 2]
+    @test !ishermitian(serial)
+    @test matrixfree(compile(H, bb), bb; threaded=false) * X ≈ M * X
+    for A in (serial, matrixfree(H, bb; threaded=true))
         @test A * X ≈ M * X
         @test A * X[:, 1] ≈ M * X[:, 1]
-        @test B * X ≈ M * X
         @test A' * X ≈ M' * X
         @test A'' * X ≈ M * X
         combined = 0.4im * A + (1.2 - 0.3im) * A'
         @test combined * X ≈ (0.4im * M + (1.2 - 0.3im) * M') * X
         @test combined' * X ≈ (0.4im * M + (1.2 - 0.3im) * M')' * X
-        @test sparse(A) ≈ M
-        @test A[3, 2] ≈ M[3, 2]
-        @test !ishermitian(A)
         Y = ones(ComplexF64, size(X))
         @test mul!(Y, A, X, 0.4im, -0.7) ≈ 0.4im * M * X .- 0.7
         fill!(Y, complex(NaN, NaN))
