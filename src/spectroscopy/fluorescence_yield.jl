@@ -158,7 +158,7 @@ function _fy_run(H_i, basis::AbstractBasis,
     N_ex     = length(T_excite_list)
     N_dec    = length(T_decay_list)
     N_ψ      = length(ψ_list)
-    action_i = _prepare_action(H_i; nrhs=N_ex, threaded)
+    action_i = _prepare_action(H_i; threaded)
     _validate_action_basis(H_i, basis)
     T_ex_assembled = _transition_actions(T_excite_list, basis, H_i;
         source_length=_source_dimension(ψ_list), threaded)

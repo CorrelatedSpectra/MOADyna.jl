@@ -213,8 +213,8 @@ function _rixs_run(H_f, H_i, basis::AbstractBasis,
     N_out    = length(T_out_list)
     N_ψ      = length(ψ_list)
     B_raw_outer = N_in * N_out
-    action_i = _prepare_action(H_i; nrhs=N_in, threaded)
-    action_f = _prepare_action(H_f; nrhs=B_raw_outer, threaded)
+    action_i = _prepare_action(H_i; threaded)
+    action_f = _prepare_action(H_f; threaded)
 
     T_in_assembled = _transition_actions(T_in_list, intermediate_basis, H_i;
         source_length=_source_dimension(ψ_list), threaded)

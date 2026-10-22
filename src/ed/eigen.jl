@@ -67,7 +67,6 @@ function LinearAlgebra.eigen(H::Union{SparseMatrixCSC,MatrixFreeOperator}, basis
     _validate_threading(threaded)
     _validate_eigen_inputs(H, basis;
                            n, which, krylovdim, x0)
-    _validate_action_basis(H, basis)
 
     # A Hermitian wrapper alone would silently replace one input triangle.
     ishermitian(H) || throw(ArgumentError(
@@ -128,7 +127,7 @@ function _eigen_krylov(H::AbstractMatrix; n::Int, which::Symbol,
         seed
     end
 
-    action = _prepare_action(H; nrhs=n, threaded)
+    action = _prepare_action(H; threaded)
     vals, vecs, info = _krylov_eigenpairs(action, x0_actual, n, which;
                                          tol, maxiter, krylovdim)
 

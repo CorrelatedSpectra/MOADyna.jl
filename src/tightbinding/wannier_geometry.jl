@@ -115,7 +115,7 @@ function _wannier_geometry(seed, win, n; lattice=nothing, centres=nothing,
     source = nothing
     tau = if centres !== nothing
         source = :user
-        _geometry_matrix(centres, (3, n), "centres")
+        centres
     elseif A === nothing
         nothing
     elseif translated
@@ -123,7 +123,7 @@ function _wannier_geometry(seed, win, n; lattice=nothing, centres=nothing,
         nothing
     else
         xyz = seed * "_centres.xyz"
-        printed = _wout_centres(wout, n, factor)
+        printed = embedded_centres === nothing ? _wout_centres(wout, n, factor) : nothing
         cartesian = if embedded_centres !== nothing
             source = abspath(seed * "_tb.dat")
             embedded_centres

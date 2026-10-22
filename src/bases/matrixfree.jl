@@ -62,7 +62,7 @@ Base.copy(A::MatrixFreeOperator) = A
 Base.adjoint(A::MatrixFreeOperator) = MatrixFreeOperator(
     A.reverse, A.forward, A.ket, A.bra, A.ket_index, A.bra_index, A.threaded)
 
-function _prepare_action(A::MatrixFreeOperator; nrhs::Int=1, threaded=:auto)
+function _prepare_action(A::MatrixFreeOperator; threaded=:auto)
     _validate_threading(threaded)
     (threaded === :auto || threaded === A.threaded) && return A
     return MatrixFreeOperator(A.forward, A.reverse, A.bra, A.ket,

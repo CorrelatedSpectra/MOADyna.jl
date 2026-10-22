@@ -306,7 +306,7 @@ function _xas_run_from_sources(H, basis::AbstractBasis,
 
     # Forward block-Lanczos tuning kwargs. `restrictions` requires `basis`
     # alongside it — correlator auto-fills basis when restrictions is set.
-    action = _prepare_action(H; nrhs=N_T, threaded)
+    action = _prepare_action(H; threaded)
     common_kwargs = (threaded = threaded,
                      krylovdim = krylovdim_use,
                      reorth    = reorth_use,

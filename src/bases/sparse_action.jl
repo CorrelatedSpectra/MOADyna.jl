@@ -42,18 +42,17 @@ function _SparseRowAction(A::SparseMatrixCSC{T,Ti};
     return _SparseRowAction{T,Ti,conjugate}(A, storage, chunks)
 end
 
-function _prepare_action(H::_SparseRowAction; nrhs::Int = 1, threaded = :auto)
+function _prepare_action(H::_SparseRowAction; threaded = :auto)
     _validate_threading(threaded)
     return threaded === false ? H.parent : H
 end
 
 # Conservative single-RHS floors from physical-core sweeps. An interactive
-# caller pays an extra handoff to the worker pool at every product. Ignore the
-# initial nrhs for selection: block deflation can later leave just one column.
+# caller pays an extra handoff to the worker pool at every product. Block
+# deflation can leave just one column, so selection uses single-column costs.
 const _SPARSE_ACTION_MIN_NNZ = 100_000
 const _SPARSE_ACTION_INTERACTIVE_MIN_NNZ = 1_500_000
-function _prepare_action(H::SparseMatrixCSC{T}; nrhs::Int = 1,
-                                threaded = :auto) where
+function _prepare_action(H::SparseMatrixCSC{T}; threaded = :auto) where
         {T<:Union{Float32,Float64,ComplexF32,ComplexF64}}
     _validate_threading(threaded)
     threaded === false && return H

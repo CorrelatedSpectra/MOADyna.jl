@@ -4,7 +4,7 @@ function _validate_threading(threaded)
     return threaded
 end
 
-function _prepare_action(H; nrhs::Int=1, threaded=:auto)
+function _prepare_action(H; threaded=:auto)
     _validate_threading(threaded)
     return H
 end

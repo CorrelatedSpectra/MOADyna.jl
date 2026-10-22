@@ -57,7 +57,7 @@ function _xas_thermal(H, basis::AbstractBasis, T_op, E::LinearAlgebra.Eigen;
         "combined; pass ω_grid = ..."))
     states, energies, weights, E0 = Responses._boltzmann_ensemble(
         E.values, E.vectors, Float64(temperature), N_states, degen_tol)
-    action = _prepare_action(H; nrhs=length(_to_T_list(T_op)), threaded)
+    action = _prepare_action(H; threaded)
     χs = [xas(action, basis, T_op, states[m]; Eg = energies[m], ω_grid = ω_use,
               threaded, kwargs...)
           for m in eachindex(states)]
@@ -81,9 +81,8 @@ function _rixs_thermal(H_f, H_i, basis::AbstractBasis, T_in, T_out,
         "ω_out_grid — per-state :auto grids differ and cannot be combined"))
     states, energies, weights, E0 = Responses._boltzmann_ensemble(
         E.values, E.vectors, Float64(temperature), N_states, degen_tol)
-    n_in, n_out = length(_to_T_list(T_in)), length(_to_T_list(T_out))
-    action_i = _prepare_action(H_i; nrhs=n_in, threaded)
-    action_f = _prepare_action(H_f; nrhs=n_in*n_out, threaded)
+    action_i = _prepare_action(H_i; threaded)
+    action_f = _prepare_action(H_f; threaded)
     χs = [rixs(action_f, action_i, basis, T_in, T_out, states[m];
                Eg = energies[m], ω_in_grid = ω_in_use, ω_out_grid = ω_out_use,
                threaded, kwargs...)
@@ -106,7 +105,7 @@ function _fy_thermal(H_i, basis::AbstractBasis, T_excite, T_decay,
         "ω_in_grid — per-state :auto grids differ and cannot be combined"))
     states, energies, weights, E0 = Responses._boltzmann_ensemble(
         E.values, E.vectors, Float64(temperature), N_states, degen_tol)
-    action = _prepare_action(H_i; nrhs=length(_to_T_list(T_excite)), threaded)
+    action = _prepare_action(H_i; threaded)
     χs = [fluorescence_yield(action, basis, T_excite, T_decay, states[m];
                              Eg = energies[m], ω_in_grid = ω_in_use,
                              threaded, kwargs...)

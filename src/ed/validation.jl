@@ -12,14 +12,7 @@
                                         x0::Union{Nothing, AbstractVecOrMat})
     N = length(basis)
 
-    size(H, 1) == size(H, 2) ||
-        throw(DimensionMismatch(
-            "H is $(size(H, 1))×$(size(H, 2)); must be square."))
-
-    size(H, 1) == N ||
-        throw(DimensionMismatch(
-            "H size $(size(H, 1)) does not match length(basis) = $N. " *
-            "Did you assemble H against a different basis?"))
+    _validate_action_basis(H, basis)
 
     1 ≤ n ≤ N ||
         throw(ArgumentError("n=$n outside 1:$N (length(basis))"))

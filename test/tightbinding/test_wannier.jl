@@ -65,6 +65,8 @@ end
                 println(io, join((i, j, x, 0.0, y, 0.0, 0.0, 0.0), " "))
             end
         end
+        # Embedded centres take priority over an incomplete companion output.
+        write(tbseed * ".wout", "Release: 3.1.0\nFinal State\n")
         combined = read_wannier90(tbseed * "_tb.dat")
         @test hopping(combined, (0, 0, 0)) == h0
         @test combined.lattice == Diagonal([1.0, 2.0, 3.0])

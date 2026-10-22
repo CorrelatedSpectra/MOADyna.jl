@@ -154,7 +154,7 @@ function block_lanczos(H, X_raw::AbstractMatrix;
                                   deflate_tol, restrictions)
     if rows !== nothing
         parent = _block_sparse_parent(H)
-        reduced = _prepare_action(parent[rows, rows]; nrhs=B_raw, threaded)
+        reduced = _prepare_action(parent[rows, rows]; threaded)
         result = _block_lanczos(reduced, X[rows, :]; options...)
         if retain_basis
             # Release each private reduced block as its full-basis copy is ready.
@@ -171,7 +171,7 @@ function block_lanczos(H, X_raw::AbstractMatrix;
         end
         return result
     end
-    action = _prepare_action(H; nrhs=B_raw, threaded)
+    action = _prepare_action(H; threaded)
     return _block_lanczos(action, X; options...)
 end
 

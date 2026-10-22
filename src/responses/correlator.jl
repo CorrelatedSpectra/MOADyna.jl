@@ -826,7 +826,7 @@ function _thermal_response(H, basis, As, Bs;
         _boltzmann_ensemble(ensemble_energies, V, T, N_states, degen_tol)
     end
 
-    action = _prepare_action(H; nrhs=max(1,length(Bs)), threaded)
+    action = _prepare_action(H; threaded)
     weighted = map(eachindex(states)) do m
         per_state = correlator(action, basis, As, Bs;
                                Γ = Γ, Eg = energies[m], state = states[m],
