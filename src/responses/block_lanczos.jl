@@ -17,8 +17,8 @@ diagonal floating-point operators use a scalar recurrence with vector `mul!`
 and reusable work vectors. The same operator `threaded` policy applies. Scalar
 normalization may choose different vector phases from QR; response values
 and the matrix-shaped return contract are preserved. Generic operators,
-products requiring wider intermediate precision, and zero or underflowed
-deflation thresholds keep the block implementation.
+products requiring wider intermediate precision, and zero deflation
+thresholds keep the block implementation.
 
 # Arguments
 
@@ -48,6 +48,13 @@ Defaults shown here are the kernel-level literals used by
 | `basis` | `nothing` | required when `restrictions !== nothing` |
 | `retain_basis::Bool` | `false` | keep the concatenated Krylov basis (used by `rixs` and `fluorescence_yield` for the inner-Lanczos pass) |
 | `threaded` | `:auto` | sparse Hamiltonian action and supported block FRO: automatic selection, forced row kernels (`true`), or serial (`false`) |
+
+Numerical exhaustion compares the residual norm with machine epsilon times
+the largest recurrence scale `‖α_k‖_F + ‖β_{k-1}‖_F + ‖W_k‖_F` encountered
+so far, where `W_k` is the residual and `β_0 = 0`. This estimates the energy
+scale from existing coefficients, independently of the starting-block amplitude.
+`deflate_tol` controls the separate relative QR rank threshold. An exactly
+zero residual always ends the recurrence.
 
 Sparse-action and supported block-FRO workspaces are prepared once per
 recurrence. `:auto` considers the workload and available Julia threads;
@@ -185,9 +192,7 @@ function _block_lanczos(action, X::Matrix{T};
        _supports_scalar_lanczos_action(action) &&
        promote_type(eltype(action), T) === T && 0 < deflate_tol <= 1
         source_norm = norm(X)
-        # A zero threshold lets the existing QR path continue after exact
-        # exhaustion. Preserve it, including positive products that underflow.
-        if isfinite(source_norm) && source_norm > 0 && deflate_tol * source_norm > 0
+        if isfinite(source_norm) && source_norm > 0
             return _scalar_lanczos(action, X, source_norm;
                 krylovdim, reorth, tol, min_iter, max_iter, deflate_tol,
                 restrictions, basis, retain_basis)
@@ -222,6 +227,8 @@ function _block_lanczos(action, X::Matrix{T};
                  Matrix{T}(undef, B_active, B_active) : nothing
     row_work = _prepare_block_reorth(N, coeff_work, threaded)
     β1_fro    = NaN
+    action_scale = zero(real(zero(T)))
+    roundoff_tol = eps(real(float(one(T))))
     consec    = 0
     converged = false
     n_iter    = 0
@@ -259,7 +266,9 @@ function _block_lanczos(action, X::Matrix{T};
         # neither enlarges the K-step continued fraction. Only exhaustion or
         # deflation stops before producing this candidate block.
         residual_norm = norm(W)
-        if residual_norm < deflate_tol * pivots[1]
+        previous_norm = β_prev === nothing ? zero(residual_norm) : norm(β_prev)
+        action_scale = max(action_scale, norm(α_k) + previous_norm + residual_norm)
+        if iszero(residual_norm) || residual_norm < roundoff_tol * action_scale
             # Krylov subspace is exhausted.
             converged = true
             break

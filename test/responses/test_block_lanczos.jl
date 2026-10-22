@@ -372,6 +372,36 @@
         @test result.converged
         @test result.n_iter ≤ 4
     end
+
+    @testset "Source amplitude and energy scaling" begin
+        z = 0.5 + 0.25im
+        for channels in (1, 2)
+            unit = Matrix{Float64}(I, channels, channels)
+            Z = zeros(channels, channels)
+            H = sparse([Z unit; unit Z])
+            X = [unit; Z]
+            # Independent two-level resolvent, with one copy per channel.
+            expected = (z / (z^2 - 1)) * unit
+            for (amplitude, energy, shift) in
+                ((1., 1., 0.), (1e13, 1., 0.), (1., 1e-13, 0.), (1., 1., 1e13))
+                result = block_lanczos(energy * H + shift*I, amplitude * X;
+                    krylovdim=4, reorth=:full, threaded=false)
+                response = result.R' * cf_block(result.α, result.β, energy*z + shift) * result.R
+                @test result.n_iter == 2
+                @test energy * response / amplitude^2 ≈ expected rtol=1e-13
+            end
+
+            # Zero action and an initial invariant subspace stop before QR
+            # or normalization of an exhausted residual.
+            for energy in (0., 1.)
+                diagonal = Diagonal(fill(energy, 2channels))
+                result = block_lanczos(diagonal, X; krylovdim=4, threaded=false)
+                @test result.converged && result.n_iter == 1 && isempty(result.β)
+                @test result.R' * cf_block(result.α, result.β, z) * result.R ≈
+                    unit / (z - energy)
+            end
+        end
+    end
 end
 
 @testset "Requested Lanczos length" begin

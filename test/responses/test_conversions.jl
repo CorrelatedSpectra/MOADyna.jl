@@ -48,14 +48,8 @@ function _heisenberg_H()
     return H
 end
 
-# Ground state and energy from exact diagonalisation (J=1 analytic: Eg = -3/4).
-function _heisenberg_gs(H)
-    F    = eigen(Hermitian(H))
-    k    = argmin(F.values)
-    ψ₀   = F.vectors[:, k]
-    Eg   = F.values[k]
-    return ψ₀, Eg
-end
+# Analytic singlet and ground-state energy for J=1.
+_heisenberg_gs() = ([0., 1., -1., 0.] / sqrt(2), -0.75)
 
 # Build a valid LanczosResponse by running block_lanczos on the Heisenberg
 # dimer with a single-column initial block X = A|ψ₀⟩.
@@ -65,7 +59,7 @@ end
 # so the initial block is non-trivial.
 function _dimer_lanczos(; Γ::Float64 = 0.05, krylovdim::Int = 20)
     H    = _heisenberg_H()
-    ψ₀, Eg = _heisenberg_gs(H)
+    ψ₀, Eg = _heisenberg_gs()
 
     # Sz₁ acting on the ground state
     Sz1  = diagm([0.5, 0.5, -0.5, -0.5])
@@ -228,7 +222,7 @@ end
     # Build a valid LanczosResponse with sign == -1 for testing.
     function _dimer_lanczos_removal()
         H    = _heisenberg_H()
-        ψ₀, Eg = _heisenberg_gs(H)
+        ψ₀, Eg = _heisenberg_gs()
         Sz1  = diagm([0.5, 0.5, -0.5, -0.5])
         x    = Sz1 * ψ₀
         X_raw = reshape(complex(x), length(x), 1)

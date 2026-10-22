@@ -28,7 +28,8 @@ function _scalar_lanczos(action, X::Matrix{T}, source_norm;
     V_blocks = keep_history ? Matrix{T}[reshape(copy(q), :, 1)] : Matrix{T}[]
     β_prev = zero(T)
     β1_norm = oftype(source_norm, NaN)
-    initial_threshold = deflate_tol * source_norm
+    action_scale = zero(source_norm)
+    roundoff_tol = eps(real(float(one(T))))
     consecutive = 0
     converged = false
     n_iter = 0
@@ -60,10 +61,9 @@ function _scalar_lanczos(action, X::Matrix{T}, source_norm;
         n_iter = k
 
         # Exhaustion and relative deflation both stop before appending beta.
-        # Dispatch guarantees a positive initial threshold, so an exactly
-        # zero work vector never reaches normalization.
         β_norm = norm(work)
-        if β_norm < initial_threshold
+        action_scale = max(action_scale, abs(α_k) + abs(β_prev) + β_norm)
+        if iszero(β_norm) || β_norm < roundoff_tol * action_scale
             converged = true
             break
         end

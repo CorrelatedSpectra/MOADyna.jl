@@ -13,6 +13,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Wannier files with embedded centres no longer parse unused companion centres.
+- Lanczos stopping criteria preserve response scaling with source amplitude and energy units.
 
 ## [0.3.5] — 2026-10-19
 
