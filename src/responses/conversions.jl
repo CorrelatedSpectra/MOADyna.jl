@@ -60,6 +60,36 @@ function to_pole(L::LanczosResponse{T}) where {T}
     return PoleResponse{T}(a0, poles, residues, L.Eg, L.Γ)
 end
 
+"""
+    to_pole(P::PoleResponse) -> PoleResponse
+
+Return the already retained pole representation unchanged.
+"""
+to_pole(P::PoleResponse) = P
+
+"""
+    to_pole(GF::GreensFunction) -> PoleResponse
+
+Combine retained analytic channels into a canonical pole response. Removal
+residues are transposed without conjugation. Pole frequencies are preserved
+individually, including close or repeated poles. The result no longer retains
+the addition/removal split. Populated channels must have matching dimensions,
+energy references and broadenings.
+"""
+function to_pole(GF::GreensFunction)
+    add = isnothing(GF.addition) ? nothing : to_pole(GF.addition)
+    isnothing(GF.removal) && return add
+    raw = to_pole(GF.removal)
+    rem = PoleResponse(permutedims(raw.a0), copy(raw.poles),
+                       permutedims.(raw.residues), raw.Eg, raw.Γ)
+    isnothing(add) && return rem
+    size(add.a0) == size(rem.a0) || throw(DimensionMismatch("GF channel dimensions differ"))
+    (add.Eg, add.Γ) == (rem.Eg, rem.Γ) ||
+        throw(ArgumentError("GF channels must share their energy reference and broadening"))
+    return PoleResponse(add.a0 + rem.a0, vcat(add.poles, rem.poles),
+                        vcat(add.residues, rem.residues), add.Eg, add.Γ)
+end
+
 # ---------------------------------------------------------------------------
 # to_grid — materialise a response onto a frequency grid
 # ---------------------------------------------------------------------------
@@ -166,20 +196,16 @@ end
 """
     to_grid(GF::GreensFunction, ω::AbstractVector{<:Real}; Γ = ...) -> GridResponse
 
-Materialise a `GreensFunction` onto the frequency grid `ω` by summing
-populated channels (each converted to grid form first). The `Γ` kwarg
+Materialise a canonical `GreensFunction` onto the frequency grid `ω`. The
+removal channel's orbital axes are transposed before addition. The `Γ` kwarg
 defaults to the broadening of the first populated channel.
 """
 function to_grid(GF::GreensFunction, ω::AbstractVector{<:Real}; Γ::Real = _gf_γ(GF))
-    if !isnothing(GF.addition) && !isnothing(GF.removal)
-        g_add = to_grid(GF.addition, ω; Γ = Γ)
-        g_rem = to_grid(GF.removal,  ω; Γ = Γ)
-        return g_add + g_rem
-    elseif !isnothing(GF.addition)
-        return to_grid(GF.addition, ω; Γ = Γ)
-    else
-        return to_grid(GF.removal,  ω; Γ = Γ)
-    end
+    isnothing(GF.removal) && return to_grid(GF.addition, ω; Γ)
+    raw = to_grid(GF.removal, ω; Γ)
+    data = permutedims(raw.data, (2, 1, 3:ndims(raw.data)...))
+    rem = GridResponse(data, raw.ω; Eg=raw.Eg, Γ=raw.Γ)
+    return isnothing(GF.addition) ? rem : to_grid(GF.addition, ω; Γ) + rem
 end
 
 # helper to get Γ from the first populated channel

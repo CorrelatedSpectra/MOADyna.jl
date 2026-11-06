@@ -61,7 +61,7 @@
 #
 #     G_{αβ}^add(ω) = Σ_n ⟨ψ₀ | c_α   | n_{N+1}⟩⟨n_{N+1} | c_β†  | ψ₀⟩
 #                          / (ω - (E_n^{N+1} - E_0^{N}) + iΓ/2)
-#     G_{αβ}^rem(ω) = Σ_m ⟨ψ₀ | c_α†  | m_{N-1}⟩⟨m_{N-1} | c_β   | ψ₀⟩
+#     G_{αβ}^rem(ω) = Σ_m ⟨ψ₀ | c_β†  | m_{N-1}⟩⟨m_{N-1} | c_α   | ψ₀⟩
 #                          / (ω + (E_m^{N-1} - E_0^{N}) + iΓ/2)
 #
 #   element-wise. The dense-Lehmann path is COMPLETELY INDEPENDENT of the
@@ -284,7 +284,7 @@
             for m_idx in 1:length(E_N1)
                 denom = ω + (E_N1[m_idx] - Eg) + im * Γ / 2
                 for α in 1:2, β in 1:2
-                    G_rem[α, β] += M_rem_L[α, m_idx] * M_rem_R[β, m_idx] / denom
+                    G_rem[α, β] += M_rem_L[β, m_idx] * M_rem_R[α, m_idx] / denom
                 end
             end
             return G_add, G_rem
@@ -322,7 +322,7 @@
             max_err = max(max_err, maximum(abs, G_kernel .- G_ref))
             # Per-channel: diagnoses signed-cancellation failures.
             G_add_k = gf.addition(ω)
-            G_rem_k = gf.removal(ω)
+            G_rem_k = transpose(gf.removal(ω))
             max_err_add = max(max_err_add, maximum(abs, G_add_k .- G_add_ref))
             max_err_rem = max(max_err_rem, maximum(abs, G_rem_k .- G_rem_ref))
         end

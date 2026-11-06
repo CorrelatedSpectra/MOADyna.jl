@@ -276,8 +276,7 @@ end
     @testset "GreensFunction per-channel" begin
         P     = _make_pole_2x2()
         Padj  = adjoint(P)
-        # both-populated: GFadj(ω) = Padj(ω) + Padj(ω)
-        @test adjoint(GreensFunction(P, P))(1.5) ≈ 2 * Padj(1.5)
+        @test adjoint(GreensFunction(P, P))(1.5) ≈ Padj(1.5) + transpose(Padj(1.5))
         # addition-only: removal stays nothing
         GFadj = adjoint(GreensFunction(P, nothing))
         @test !isnothing(GFadj.addition) && isnothing(GFadj.removal)
@@ -349,7 +348,7 @@ end
         # both-populated
         GFsum = GreensFunction(P, P) + GreensFunction(P, P)
         @test !isnothing(GFsum.addition) && !isnothing(GFsum.removal)
-        @test GFsum(1.5) ≈ 4 * P(1.5)
+        @test GFsum(1.5) ≈ 2 * (P(1.5) + transpose(P(1.5)))
 
         # addition-only + addition-only — exercises
         # `_channel_add(::Nothing, ::Nothing) = nothing`

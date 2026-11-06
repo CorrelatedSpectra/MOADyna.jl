@@ -11,5 +11,6 @@ using MOADyna
     include("test_conversions.jl")
     include("test_correlator.jl")
     include("test_finite_T_charged.jl")
+    include("test_greens.jl")
     include("test_io.jl")
 end

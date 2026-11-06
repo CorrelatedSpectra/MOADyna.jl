@@ -56,8 +56,7 @@ using MOADyna: GridResponse, GreensFunction
     ωs = collect(range(-6.0, 6.0; length = 160))
     τ  = 1.5
 
-    # GreensFunction(:both) grid → sum the addition + removal channel data.
-    _bothdata(g::GreensFunction) = g.addition.data .+ g.removal.data
+    _bothdata(g::GreensFunction) = to_grid(g, ωs).data
 
     # --- wrapper: finite-T :both on the supplied N=2 ensemble --------------
     gT = correlator(H_full, basis_full, ops, ops;

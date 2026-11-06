@@ -403,7 +403,9 @@ end
     GreensFunction{T, R <: AbstractResponse{T}} <: AbstractResponse{T}
 
 Parametric single-particle Green's function wrapping an addition channel
-and/or a removal channel.
+and/or a removal channel. Channels store raw source Gram responses. Evaluation
+and conversion to a summed response transpose the removal orbital indices,
+so the canonical result is `addition(ω) + transpose(removal(ω))`.
 
 # Fields
 - `addition::Union{Nothing, R}` — particle-addition (particle) channel.

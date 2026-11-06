@@ -89,17 +89,16 @@ end
 """
     (GF::GreensFunction)(ω::Number) -> Matrix
 
-Evaluate the Green's function at `ω` by summing populated channels.
-If both `addition` and `removal` are populated, returns their sum;
-if only one is populated, returns its value.
+Evaluate the canonical Green's function at `ω`. The raw removal channel
+is transposed in orbital indices at the same frequency before addition.
 """
 function (GF::GreensFunction)(ω::Number)
     if !isnothing(GF.addition) && !isnothing(GF.removal)
-        return GF.addition(ω) + GF.removal(ω)
+        return GF.addition(ω) + transpose(GF.removal(ω))
     elseif !isnothing(GF.addition)
         return GF.addition(ω)
     else
-        return GF.removal(ω)
+        return Matrix(transpose(GF.removal(ω)))
     end
 end
 

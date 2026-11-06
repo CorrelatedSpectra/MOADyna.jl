@@ -116,8 +116,9 @@
         _roundtrip(GreensFunction(nothing, L_rem))             # removal-only
     end
     _roundtrip(GreensFunction(_make_pole(), _make_pole()))
-    _roundtrip(GreensFunction(_make_grid_2d(), _make_grid_2d());
-               evalωs = _make_grid_2d().ω, tol = 1e-14)
+    let grid = to_grid(_make_pole(), _sample_ωs())
+        _roundtrip(GreensFunction(grid, grid); tol = 1e-14)
+    end
 
     # --- v1 → v2 fallback: hand-built version-"1" file (no /converged) ---
     @testset "v1 fallback: missing /converged loads as converged = true" begin
