@@ -32,8 +32,8 @@ function character_table(G::PointGroup; source::Symbol=:auto)
             "character_table: no reference table for :$(G.name); pass " *
             "`source=:computed` to get the Burnside-computed table instead."))
         ref = REFERENCE_CHARACTER_TABLES[G.name]
-        return (classes=ref.classes, class_sizes=ref.class_sizes,
-                irreps=ref.irreps, ir_dims=ref.ir_dims,
+        return (classes=copy(ref.classes), class_sizes=copy(ref.class_sizes),
+                irreps=copy(ref.irreps), ir_dims=copy(ref.ir_dims),
                 characters=copy(ref.characters), source=:reference,
                 provenance=ref.source)
     elseif src === :computed

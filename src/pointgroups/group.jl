@@ -9,8 +9,8 @@
 
 A single symmetry operation of a point group: a proper or improper rotation
 stored as its `3×3` Cartesian `matrix` (an `SMatrix`), together with a
-Schoenflies `tag` (e.g. `:C3z`, `:σv`, `:i`). Two elements compare equal when
-their matrices agree to a small tolerance.
+Schoenflies `tag` (e.g. `:C3z`, `:σv`, `:i`). Equality and hashing use the exact matrix.
+Group closure uses a numerical tolerance for matrix products.
 """
 struct GroupElement
     matrix::SMatrix{3,3,Float64,9}
@@ -27,7 +27,8 @@ function _isapprox(a::SMatrix{3,3,Float64,9}, b::SMatrix{3,3,Float64,9})
     return true
 end
 
-Base.:(==)(a::GroupElement, b::GroupElement) = _isapprox(a.matrix, b.matrix)
+Base.:(==)(a::GroupElement, b::GroupElement) = isequal(a.matrix, b.matrix)
+Base.hash(g::GroupElement, h::UInt) = hash(g.matrix, h)
 
 # Absolutely irreducible (over C) representation.
 struct ComplexIR
@@ -82,6 +83,7 @@ mutable struct PointGroup
     inverses::Vector{Int}
     classes::Vector{Vector{Int}}
     class_reps::Vector{Int}
+    elem_class::Vector{Int}
     complex_irreps::Dict{Symbol, ComplexIR}
     irreps::Vector{IRrep}
 end
@@ -211,7 +213,7 @@ end
 
 # Group eigenvalues into common-eigenspace blocks. Two eigenvalues are
 # "the same" if |λ_i - λ_j| < atol.
-function _block_eigenvalues(λ::Vector{ComplexF64}; atol::Float64=1e-7)
+function _block_eigenvalues(λ::AbstractVector; atol::Float64=1e-7)
     n = length(λ)
     assigned = falses(n)
     blocks = Vector{Vector{Int}}()
@@ -243,27 +245,19 @@ function _burnside_characters(Z::Vector{Matrix{ComplexF64}}, classes::Vector{Vec
     end
     H = (Zsum + Zsum') / 2
     F = eigen(Hermitian(H))
-    blocks = _block_eigenvalues(ComplexF64.(F.values))
+    blocks = _block_eigenvalues(F.values)
 
-    # Each block, in principle, corresponds to one isotypic component
-    # of dim d_γ². Refine if needed (multiple isotypics fused by a
-    # numerically-degenerate eigenvalue).
-    irreps_data = Vector{Tuple{Int, Vector{ComplexF64}, Matrix{ComplexF64}}}()
+    # Distinct irreps can have the same eigenvalue of the initial combination.
+    seen_chars = Tuple{Int, Vector{ComplexF64}}[]
     for blk in blocks
-        Vblk = F.vectors[:, blk]   # block subspace
-        sub_blocks = _refine_block(Vblk, Z, ngroup)
-        for sb in sub_blocks
-            push!(irreps_data, sb)
+        for V in _simultaneous_diagonalise(F.vectors[:, blk], Z)
+            n = size(V, 2)
+            d = isqrt(n)
+            d^2 == n || error("refinement produced non-square isotypic dimension $n")
+            χ = ComplexF64[(tr(V' * Z[k] * V) / n) * d / length(classes[k])
+                           for k in eachindex(classes)]
+            push!(seen_chars, (d, χ))
         end
-    end
-
-    # Pull out (dim, characters) per IR; deduplicate identical rows
-    # (the regular rep contains d_γ copies of each γ → multiple
-    # eigenspaces correspond to the same IR; merge).
-    seen_chars = Vector{Tuple{Int, Vector{ComplexF64}}}()
-    for (d, χ, _Vproj) in irreps_data
-        any(s -> s[1] == d && all(abs.(s[2] .- χ) .< 1e-6), seen_chars) && continue
-        push!(seen_chars, (d, χ))
     end
     # Verify Σ d² = |G|
     if sum(d^2 for (d, _) in seen_chars) != ngroup
@@ -284,85 +278,43 @@ function _burnside_characters(Z::Vector{Matrix{ComplexF64}}, classes::Vector{Vec
     return seen_chars
 end
 
-# Refine a block (eigenspace of the random combo) into single isotypic
-# components if degenerate. Returns list of (dim, characters, _).
-function _refine_block(Vblk::AbstractMatrix, Z::Vector{Matrix{ComplexF64}}, ngroup::Int)
-    nblk = size(Vblk, 2)
-    # Heuristic d_γ from block size: regular rep has Γ-isotypic of dim
-    # d_γ² for each absolutely irreducible γ. If √n_blk is integer, the
-    # block is one IR's isotypic.
-    d_guess = round(Int, sqrt(nblk))
-    if d_guess^2 == nblk
-        # Single isotypic. Compute character row via class-operator traces.
-        χ = ComplexF64[(tr(Vblk' * Z[k] * Vblk) / nblk) * d_guess /
-                       length(_class_size_lookup(Z, k))
-                       for k in 1:length(Z)]
-        return [(d_guess, χ, ComplexF64.(Vblk))]
-    end
-    # Otherwise, refine: simultaneously diagonalise all Z_k projected to
-    # this block.
-    sub_blocks = _simultaneous_diagonalise(Vblk, Z)
-    out = Vector{Tuple{Int, Vector{ComplexF64}, Matrix{ComplexF64}}}()
-    for V_iso in sub_blocks
-        n_iso = size(V_iso, 2)
-        d = round(Int, sqrt(n_iso))
-        d^2 == n_iso || error("refinement produced non-square isotypic dim $n_iso")
-        χ = ComplexF64[(tr(V_iso' * Z[k] * V_iso) / n_iso) * d /
-                       length(_class_size_lookup(Z, k)) for k in 1:length(Z)]
-        push!(out, (d, χ, ComplexF64.(V_iso)))
-    end
-    return out
-end
-
-# Class-size lookup via Z[k]: each Z_k is a sum of |C_k| permutation
-# matrices, so trace(Z_k) = 0 in general. We pass class info externally
-# via a closure binding; here, |C_k| equals the column-sum of any column
-# of Z_k since each permutation contributes exactly 1 per column.
-function _class_size_lookup(Z::Vector{Matrix{ComplexF64}}, k::Int)
-    # |C_k| = sum of any column of Z_k (real)
-    n = size(Z[k], 1)
-    s = real(sum(view(Z[k], :, 1)))
-    sz = round(Int, s)
-    return 1:sz   # only length is used
-end
-
-# Simultaneous diagonalisation of {Z_k} restricted to a degenerate block.
-# Returns list of column-spans, one per common-eigenspace.
-function _simultaneous_diagonalise(Vblk::AbstractMatrix, Z::Vector{Matrix{ComplexF64}};
-                                    atol::Float64=1e-7)
-    blocks = [collect(1:size(Vblk, 2))]
-    Vcurrent = ComplexF64.(Vblk)
-    for k in 1:length(Z)
-        Zproj = Vcurrent' * Z[k] * Vcurrent
-        Zh = (Zproj + Zproj') / 2 + 1im * ((Zproj - Zproj') / 2im)
-        F = eigen(Zh)
-        new_blocks = Vector{Vector{Int}}()
-        for blk in blocks
-            sub_λ = F.values[blk]
-            sub_groups = _block_eigenvalues(ComplexF64.(sub_λ); atol)
-            for sg in sub_groups
-                push!(new_blocks, blk[sg])
+# Class operators are commuting normal matrices. Their Hermitian parts split
+# each common eigenspace independently. A square dimension alone does not
+# distinguish one higher-dimensional irrep from several one-dimensional ones.
+function _simultaneous_diagonalise(Vblk::AbstractMatrix, Z; atol=1e-7)
+    blocks = [Matrix{ComplexF64}(Vblk)]
+    for Zk in Z
+        all(V -> size(V, 2) == 1, blocks) && break
+        for imaginary in (false, true)
+            refined = Matrix{ComplexF64}[]
+            for V in blocks
+                if size(V, 2) == 1
+                    push!(refined, V)
+                    continue
+                end
+                A = V' * Zk * V
+                H = imaginary ? (A - A') / (2im) : (A + A') / 2
+                if norm(H - H[1, 1] * I) < atol
+                    push!(refined, V)
+                    continue
+                end
+                F = eigen(Hermitian(H))
+                for inds in _block_eigenvalues(F.values; atol)
+                    push!(refined, V * F.vectors[:, inds])
+                end
             end
+            blocks = refined
         end
-        # Apply rotation
-        Vcurrent = Vcurrent * F.vectors
-        blocks = new_blocks
-        # Stop early if every block is square in d (single isotypic)
-        all(b -> isinteger(sqrt(length(b))), blocks) && break
     end
-    return [Vcurrent[:, b] for b in blocks]
+    return blocks
 end
 
 # ─── Frobenius-Schur folding (Mulliken display labels) ───────────────
 
 function _frobenius_schur(characters::Vector{ComplexF64},
-                          multable::Matrix{Int}, classes::Vector{Vector{Int}})
+                          multable::Matrix{Int}, elem_to_class::Vector{Int})
     # ν = (1/|G|) Σ_g χ(g²)
     n = size(multable, 1)
-    elem_to_class = Vector{Int}(undef, n)
-    for (k, C) in enumerate(classes), g in C
-        elem_to_class[g] = k
-    end
     ν = ComplexF64(0)
     for g in 1:n
         g2 = multable[g, g]
@@ -479,26 +431,21 @@ end
 #
 # For d_γ = 1, ρ_γ(g) is the 1×1 matrix [χ_γ(g)] directly.
 
-function _bootstrap_rho_matrices!(G::PointGroup, complex_chars::Vector{Tuple{Int, Vector{ComplexF64}}},
-                                  fs_indicators::Vector{Int})
+function _bootstrap_rho_matrices(G::PointGroup, complex_chars)
     n_elems = length(G.elements)
-    elem_to_class = Vector{Int}(undef, n_elems)
-    for (k, C) in enumerate(G.classes), g in C
-        elem_to_class[g] = k
-    end
     n_irreps = length(complex_chars)
     rhos = Vector{Union{Nothing, Vector{Matrix{ComplexF64}}}}(nothing, n_irreps)
     pending = Int[]   # IRs deferred for parity-twin fallback
     for (γ_idx, (d_γ, χ_γ)) in enumerate(complex_chars)
         if d_γ == 1
             # 1×1 matrices = scalar character per element.
-            rhos[γ_idx] = [reshape(ComplexF64[χ_γ[elem_to_class[g]]], 1, 1)
+            rhos[γ_idx] = [reshape(ComplexF64[χ_γ[G.elem_class[g]]], 1, 1)
                            for g in 1:n_elems]
             continue
         end
         # d_γ > 1: try smallest D^ℓ where mult(γ, D^ℓ) == 1.
         try
-            rhos[γ_idx] = _bootstrap_rho_from_Dl(G, χ_γ, d_γ, elem_to_class)
+            rhos[γ_idx] = _bootstrap_rho_from_Dl(G, χ_γ, d_γ)
         catch e
             isa(e, ErrorException) || rethrow(e)
             occursin("no ℓ ≤", e.msg) || rethrow(e)
@@ -539,8 +486,8 @@ function _bootstrap_rho_matrices!(G::PointGroup, complex_chars::Vector{Tuple{Int
     return Vector{Vector{Matrix{ComplexF64}}}(rhos)
 end
 
-function _bootstrap_rho_from_Dl(G::PointGroup, χ_γ::Vector{ComplexF64}, d_γ::Int,
-                                elem_to_class::Vector{Int}; ℓ_max::Int=8)
+function _bootstrap_rho_from_Dl(G::PointGroup, χ_γ::Vector{ComplexF64}, d_γ::Int;
+                                ℓ_max::Int=8)
     n_elems = length(G.elements)
     ngroup = n_elems
     for ℓ in 1:ℓ_max
@@ -550,7 +497,7 @@ function _bootstrap_rho_from_Dl(G::PointGroup, χ_γ::Vector{ComplexF64}, d_γ::
         χ_Dl = ComplexF64[tr(Dl[g]) for g in 1:n_elems]
         m_γ = ComplexF64(0)
         for g in 1:n_elems
-            m_γ += conj(χ_γ[elem_to_class[g]]) * χ_Dl[g]
+            m_γ += conj(χ_γ[G.elem_class[g]]) * χ_Dl[g]
         end
         m_γ /= ngroup
         m_int = round(Int, real(m_γ))
@@ -560,7 +507,7 @@ function _bootstrap_rho_from_Dl(G::PointGroup, χ_γ::Vector{ComplexF64}, d_γ::
         dim_ℓ = 2ℓ + 1
         P_γ = zeros(ComplexF64, dim_ℓ, dim_ℓ)
         for g in 1:n_elems
-            P_γ .+= conj(χ_γ[elem_to_class[g]]) * Dl[g]
+            P_γ .+= conj(χ_γ[G.elem_class[g]]) * Dl[g]
         end
         P_γ .*= d_γ / ngroup
         # γ-isotypic subspace: image of P_γ. SVD for a deterministic
@@ -582,7 +529,7 @@ function _bootstrap_rho_from_Dl(G::PointGroup, χ_γ::Vector{ComplexF64}, d_γ::
         end
         # Character recovery
         for g in 1:n_elems
-            err = abs(tr(ρ[g]) - χ_γ[elem_to_class[g]])
+            err = abs(tr(ρ[g]) - χ_γ[G.elem_class[g]])
             err > 1e-7 && error(
                 "ρ_γ character recovery failed at g=$g: err=$err")
         end
@@ -609,6 +556,10 @@ function _construct_pointgroup(name::Symbol, setting::Symbol,
     inverses   = _build_inverses(multable)
     classes    = _build_classes(multable, inverses)
     class_reps = [minimum(C) for C in classes]
+    elem_class = Vector{Int}(undef, length(elements))
+    for (k, C) in enumerate(classes), g in C
+        elem_class[g] = k
+    end
     # Verify Cartesian orthogonality + determinant for every closed element.
     for e in elements
         norm(e.matrix' * e.matrix - I) < 1e-9 || error(
@@ -621,15 +572,15 @@ function _construct_pointgroup(name::Symbol, setting::Symbol,
     complex_chars = _burnside_characters(Z, classes, length(elements))
 
     # Frobenius-Schur folding.
-    fs_indicators = [_frobenius_schur(χ, multable, classes)
+    fs_indicators = [_frobenius_schur(χ, multable, elem_class)
                      for (_, χ) in complex_chars]
     folds = _fold_complex_irreps(complex_chars, fs_indicators)
 
     # ρ_γ matrices via bootstrap.
     G_partial = PointGroup(name, setting, generators, elements, multable,
-                           inverses, classes, class_reps,
+                           inverses, classes, class_reps, elem_class,
                            Dict{Symbol, ComplexIR}(), IRrep[])
-    rhos = _bootstrap_rho_matrices!(G_partial, complex_chars, fs_indicators)
+    rhos = _bootstrap_rho_matrices(G_partial, complex_chars)
 
     # Build ComplexIR registry, keyed by id :γ_1 .. :γ_n.
     complex_irreps = Dict{Symbol, ComplexIR}()
@@ -650,7 +601,7 @@ function _construct_pointgroup(name::Symbol, setting::Symbol,
     #     = :computed_auto. Public APIs that require canonical labels
     #     (e.g. `expand_clm`) refuse these unless explicitly opted in.
     ref_match = _assign_reference_labels(name, folds, complex_chars, classes,
-                                          elements, multable;
+                                          elements, multable, elem_class;
                                           generators=generators)
     ref_labels, class_perm = ref_match
     use_reference = ref_labels !== nothing

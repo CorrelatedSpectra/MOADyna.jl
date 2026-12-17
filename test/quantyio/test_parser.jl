@@ -1,12 +1,6 @@
 @testset "parser" begin
 
     @testset "length-0 constant block" begin
-        # Quanty emits length-0 blocks for constant offsets (e.g. the energy
-        # zero of a number-operator combination). Format:
-        #   Operator of Length   0
-        #   QComplex      =          0
-        #   N             =          1
-        #   |  <coef>
         dump = """
         Operator: Test
         QComplex         =          0
@@ -21,10 +15,11 @@
         """
         s = FermionSite{2}(:s)
         h = Hilbert(:s => s)
-        path = tempname()
-        write(path, dump)
-        H = read_quanty_operator(path, h, i -> (:s, i + 1))
-        # Single identity term with coef 3.14
+        H = mktempdir() do dir
+            path = joinpath(dir, "operator.dat")
+            write(path, dump)
+            read_quanty_operator(path, h, i -> (:s, i + 1))
+        end
         terms = collect(H)
         @test length(terms) == 1
         @test terms[1].coefficient ≈ 3.14
@@ -103,18 +98,18 @@
         @test p.terms[4].coefficient ≈ -0.99
     end
 
-    # ---- Fail-loud tests: silent drops would corrupt the operator sum ----
-
-    @testset "complex blocks (QComplex=1) round-trip into ComplexF64" begin
+    @testset "QComplex defaults and block overrides" begin
         text = """
+        QComplex = 1
         Operator of Length 2
-        QComplex      =          1
-        N             =          1
-        C  0 A  1 |  1.0  2.0
+        C 0 A 1 | 1.0 2.0
+        Operator of Length 0
+        QComplex = 0
+        | -0.4
+        Operator of Length 2
+        C 1 A 0 | 1.0 -2.0
         """
-        p = parse_quanty_operator(text)
-        @test length(p.terms) == 1
-        @test p.terms[1].coefficient == complex(1.0, 2.0)
+        @test getfield.(parse_quanty_operator(text).terms, :coefficient) == [1+2im, -0.4, 1-2im]
     end
 
     @testset "Mixed (QComplex=2) blocks raise (not yet supported)" begin

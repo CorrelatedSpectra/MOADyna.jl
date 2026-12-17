@@ -1,84 +1,54 @@
-# =====================================================================
-# Builder — convert ParsedOperator + mode_map → MOADyna.Algebra OperatorSum
-# =====================================================================
-#
-# The `mode_map` argument tells the builder how Quanty's integer mode
-# index translates to a MOADyna `(site_name::Symbol, label_tuple)`. The
-# user supplies this — it encodes their own convention for what each
-# Quanty mode represents.
-#
-# Two forms accepted:
-#   - A function `i::Int -> (site_name::Symbol, label)` returning the
-#     address (label is whatever the site's normalize_label wants — Int,
-#     tuple, etc.)
-#   - A `Dict{Int, Tuple{Symbol, Any}}` mapping each integer to the
-#     same address tuple.
-
 """
     build_operator(parsed::ParsedOperator, hilbert::Hilbert, mode_map) -> OperatorSum
 
-Construct an `OperatorSum` from a parsed operator dump. Products preserve the
-chain order in the file and are simplified by the standard operator algebra.
-
-`mode_map` is either a function `Int -> (Symbol, label)` or a `Dict{Int,
-Tuple{Symbol, ...}}` mapping each file index to a site and mode label.
-
-Returns an empty sum if `parsed.terms` is empty.
+Build a fermionic operator, preserving the order of factors in each term.
+The function or dictionary `mode_map` maps each zero-based file index to a
+distinct `(site_name, label)` in `hilbert`.
 """
 function build_operator(parsed::ParsedOperator, hilbert::Hilbert, mode_map)
-    # Detect whether any term carries a non-zero imaginary part. If all
-    # imag-parts are exactly zero (the common case — a real Hamiltonian),
-    # we emit an `OperatorSum{Float64}` to keep storage tight. Mixed real-
-    # and-complex dumps fall through to `OperatorSum{ComplexF64}`.
-    has_imag = any(!iszero(imag(t.coefficient)) for t in parsed.terms)
-    T = has_imag ? ComplexF64 : Float64
+    parsed.nboson == 0 || throw(ArgumentError("Bosonic operator dumps are unsupported."))
+    T = any(t -> !isreal(t.coefficient), parsed.terms) ? ComplexF64 : Float64
     out = zero(OperatorSum{T})
-    isempty(parsed.terms) && return out
-
+    modes = _fermion_modes(hilbert, mode_map, (i for t in parsed.terms for i in t.indices))
     for term in parsed.terms
-        out = out + _build_term(term, hilbert, mode_map, T)
+        Algebra._add_inplace!(out, _build_term(term, hilbert, modes, T))
     end
     return out
 end
 
-function _build_term(term::ParsedTerm, hilbert::Hilbert, mode_map, ::Type{T}) where {T}
-    # Build the chain by multiplying single-entry operators in order.
-    # Each lookup goes through MOADyna's canonicalization on the way in
-    # via the `*` operator.
-    coef = T == Float64 ? real(term.coefficient) : term.coefficient
-    chain_op = nothing  # OperatorSum{T} or nothing
-
-    for (kind, qidx) in zip(term.kinds, term.indices)
-        site_name, label = _lookup_mode(mode_map, qidx)
-        haskey(hilbert, site_name) || throw(ArgumentError(
-            "mode_map produced site name :$site_name not in hilbert"))
-        site = hilbert[site_name]
-
+function _build_term(term::ParsedTerm, hilbert::Hilbert, modes, ::Type{T}) where {T}
+    op = nothing
+    for (kind, i) in zip(term.kinds, term.indices)
+        name, label = modes[i]
+        site = hilbert[name]
         single = if kind === :cdag
-            cdag(site, _splat(label)...)
+            cdag(site, label)
         elseif kind === :c
-            c(site, _splat(label)...)
+            c(site, label)
         else
-            throw(ArgumentError("unsupported parsed kind: $kind"))
+            throw(ArgumentError("Unsupported ladder operator $kind."))
         end
-
-        chain_op = chain_op === nothing ? single : chain_op * single
+        op = op === nothing ? single : op * single
     end
-
-    if chain_op === nothing
-        # Empty chain → length-0 operator (constant). Quanty emits these
-        # as `|  <coef>`; we represent them as `coef · 1` in the
-        # OperatorSum.
-        return coef * one(OperatorSum{T})
-    end
-    return coef * chain_op
+    # An empty chain is the identity.
+    return T(term.coefficient) * (op === nothing ? one(OperatorSum{T}) : op)
 end
 
-# Lookup helpers — accept either Function or Dict for the mode_map
-@inline _lookup_mode(f::Function, i::Int) = f(i)
-@inline _lookup_mode(d::AbstractDict, i::Int) = d[i]
-
-# Splat helper — accept label as Int, Tuple, or NamedTuple uniformly
-@inline _splat(label::Int) = (label,)
-@inline _splat(label::Tuple) = label
-@inline _splat(label) = (label,)
+function _fermion_modes(hilbert, mode_map, indices)
+    modes = Dict{Int,Tuple{Symbol,Tuple{Int}}}()
+    for i in indices
+        haskey(modes, i) && continue
+        if mode_map isa AbstractDict && !haskey(mode_map, i)
+            throw(ArgumentError("mode_map is missing mode $i."))
+        end
+        name, label = mode_map isa AbstractDict ? mode_map[i] : mode_map(i)
+        name isa Symbol && haskey(hilbert, name) && hilbert[name] isa FermionSite || throw(ArgumentError(
+            "mode_map maps mode $i to :$name, which is not a fermionic site in this Hilbert space."))
+        site = hilbert[name]
+        applicable(normalize_label, site, label) || throw(ArgumentError(
+            "Invalid label $label for mode $i on :$name."))
+        modes[i] = (name, normalize_label(site, label))
+    end
+    allunique(values(modes)) || throw(ArgumentError("mode_map must be one-to-one."))
+    return modes
+end

@@ -53,10 +53,10 @@
         @test isempty(op)
     end
 
-    @testset "missing site name throws" begin
-        text = "Operator of Length 2\nC  0 A  1 | 1.0\n"
-        bad = i -> (:nope, i + 1)
-        @test_throws ArgumentError build_operator(parse_quanty_operator(text), h, bad)
-    end
-
+    parsed = parse_quanty_operator("C 0 A 1 | 1.0")
+    @test_throws ArgumentError build_operator(parsed, h, i -> (:nope, i + 1))
+    @test_throws ArgumentError build_operator(parsed, h, i -> (:s, i + 4))
+    @test_throws ArgumentError build_operator(parsed, h, i -> (:s, 1))
+    bosonic = parse_quanty_operator("NBosonic modes = 1")
+    @test_throws ArgumentError build_operator(bosonic, h, map_fn)
 end

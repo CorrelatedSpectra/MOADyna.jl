@@ -107,7 +107,7 @@ function parse_quanty_operator(io::IO)
     expected_block_n = -1                  # N declared in the current block header
     block_terms_seen = 0
     block_label = "<top>"
-    block_qc = 0                           # current block's QComplex flag (0 = real, 1 = complex)
+    top_qc = block_qc = 0
 
     function _check_block_count()
         if expected_block_n >= 0 && block_terms_seen != expected_block_n
@@ -137,21 +137,17 @@ function parse_quanty_operator(io::IO)
             block_label = line
             expected_block_n = -1
             block_terms_seen = 0
-            block_qc = 0                            # default until per-block override
+            block_qc = top_qc
             continue
         elseif startswith(line, "N ") || startswith(line, "N\t")
             # Per-block "N = N_terms" declaration
             expected_block_n = _parse_header_int(line)
             continue
         elseif startswith(line, "QComplex")
-            # Per-block QComplex flag: 0 = real (one float per chain line),
-            # 1 = complex (two floats: real + imag). Mixed (2) is rejected
-            # for now — it requires a per-line indicator that no NiO test
-            # currently exercises. Top-level "QComplex" header (before any
-            # "Operator of Length" block) sets the default for subsequent
-            # blocks until they override it.
+            # Each block inherits the top-level flag unless it has its own.
             qc = _parse_header_int(line)
             if qc == 0 || qc == 1
+                block_label == "<top>" && (top_qc = qc)
                 block_qc = qc
             else
                 throw(ArgumentError(
@@ -253,15 +249,3 @@ function _parse_header_int(line::AbstractString)
     n = tryparse(Int, tokens[1])
     return n === nothing ? 0 : n
 end
-
-# --- Convenience: parse just one length block (testing) ---
-
-"""
-    parse_quanty_block(text)
-
-Parse a single chain block (one or more `C/A` lines after one
-`Operator of Length N` header). Returns the same `ParsedOperator` shape
-as `parse_quanty_operator`, but only the term entries are populated;
-header fields stay at zero.
-"""
-parse_quanty_block(text::AbstractString) = parse_quanty_operator(text)

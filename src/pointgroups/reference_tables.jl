@@ -82,13 +82,9 @@ function _principal_class(classes::Vector{Vector{Int}}, elements::Vector{GroupEl
 end
 
 function _secondary_tag(class_idx::Int, principal_idx::Int,
-                        classes::Vector{Vector{Int}}, multable::Matrix{Int})
+                        classes::Vector{Vector{Int}}, multable::Matrix{Int}, elem_to_class)
     principal_idx == 0 && return 0
     class_idx == principal_idx && return 0
-    elem_to_class = Vector{Int}(undef, size(multable, 1))
-    for (k, C) in enumerate(classes), g in C
-        elem_to_class[g] = k
-    end
     counts = zeros(Int, length(classes))
     for g in classes[class_idx], h in classes[principal_idx]
         counts[elem_to_class[multable[g, h]]] += 1
@@ -125,7 +121,7 @@ _complement_anchor(a::Int) = a == 1001 ? 1002 :
                               0
 
 function _class_fingerprints(classes::Vector{Vector{Int}},
-                              elements::Vector{GroupElement}, multable::Matrix{Int};
+                              elements::Vector{GroupElement}, multable::Matrix{Int}, elem_class;
                               generators::Vector{GroupElement}=GroupElement[])
     primary = [_primary_class_fingerprint(k, classes, elements) for k in eachindex(classes)]
     dupes = Set{NTuple{4, Any}}()
@@ -160,7 +156,7 @@ function _class_fingerprints(classes::Vector{Vector{Int}},
     return [primary[k] ∈ dupes ?
             (primary[k]...,
              gen_tag[k] != 0 ? gen_tag[k] :
-             _secondary_tag(k, principal, classes, multable)) :
+             _secondary_tag(k, principal, classes, multable, elem_class)) :
             (primary[k]..., 0)
             for k in eachindex(classes)]
 end
@@ -1085,11 +1081,11 @@ function _assign_reference_labels(name::Symbol,
                                    complex_chars::Vector{Tuple{Int, Vector{ComplexF64}}},
                                    classes::Vector{Vector{Int}},
                                    elements::Vector{GroupElement},
-                                   multable::Matrix{Int};
+                                   multable::Matrix{Int}, elem_class;
                                    generators::Vector{GroupElement}=GroupElement[])
     haskey(REFERENCE_CHARACTER_TABLES, name) || return nothing, nothing
     ref = REFERENCE_CHARACTER_TABLES[name]
-    fingerprints = _class_fingerprints(classes, elements, multable;
+    fingerprints = _class_fingerprints(classes, elements, multable, elem_class;
                                         generators=generators)
 
     n_class = length(classes)

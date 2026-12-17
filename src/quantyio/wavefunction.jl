@@ -44,7 +44,8 @@ basis states not appearing in the dump are zero.
 
 `mode_map` follows the same convention as `read_quanty_operator`:
 either a function `i -> (site_name, label)` or a `Dict{Int, ...}`
-mapping zero-based file indices to site and mode addresses.
+mapping zero-based file indices to distinct fermionic modes. Reordering
+occupied modes changes the coefficient by the sign of the permutation.
 
 For real wavefunctions (`QComplex=0`), the imaginary parts of
 the returned vector are exactly zero. Use `eltype=Float64` when you
@@ -129,11 +130,14 @@ function _read_one_wavefunction(io::IO, basis, mode_map, ::Type{T};
         line = readline(io)
         if (m = match(r"QComplex\s*=\s*(\d+)", line); m !== nothing)
             qcomplex = parse(Int, m.captures[1])
-        elseif (m = match(r"^N\s*=\s*(\d+)", line); m !== nothing)
+        elseif (m = match(r"^\s*N\s*=\s*(\d+)", line); m !== nothing)
             nbasis = parse(Int, m.captures[1])
         elseif (m = match(r"NFermionic modes\s*=\s*(\d+)", line); m !== nothing)
             nfermion = parse(Int, m.captures[1])
-        elseif occursin(r"^#+\s+pre-factor", line)
+        elseif (m = match(r"NBosonic modes\s*=\s*(\d+)", line); m !== nothing)
+            parse(Int, m.captures[1]) == 0 || throw(ArgumentError(
+                "Bosonic wavefunction dumps are unsupported."))
+        elseif occursin(r"^\s*#+\s+pre-factor", line)
             break  # next is the data table (one or more `#` for the header)
         end
     end
@@ -146,21 +150,25 @@ function _read_one_wavefunction(io::IO, basis, mode_map, ::Type{T};
         "Mixed=2 format used for some operators are not supported by " *
         "this reader."))
 
-    # Allocate and fill the dense coefficient vector.
+    indices = 0:nfermion-1
+    modes = _fermion_modes(basis.hilbert, mode_map, indices)
+    positions = map(indices) do i
+        e = mode_entry(basis.encoding, modes[i]...)
+        64 * (e.word_idx - 1) + e.bit_offset
+    end
     ψ = zeros(T, length(basis))
-    nwords = basis.nwords
-    buf = Vector{UInt64}(undef, nwords)
+    buf = Vector{UInt64}(undef, basis.nwords)
 
     for _ in 1:nbasis
         line = strip(readline(io))
         coef, bitstr = _parse_wavefunction_line(line, qcomplex)
-        _bitstring_to_words!(buf, bitstr, basis.encoding, mode_map, nfermion)
+        sign = _bitstring_to_words!(buf, bitstr, positions)
         i = get_index(basis, buf)
         i == 0 && throw(ArgumentError(
             "Quanty determinant `$bitstr` is outside the basis sector. " *
             "Either the dump and basis describe different sectors, or " *
             "the mode_map is incorrect."))
-        ψ[i] = T(coef)
+        ψ[i] = T(sign * coef)
     end
     return ψ
 end
@@ -186,30 +194,22 @@ function _parse_wavefunction_line(line::AbstractString, qcomplex::Int)
     end
 end
 
-# Encode a Quanty bit string ("1100") into MOADyna's packed-UInt64 layout.
-# Bit `i` (0-indexed) of the string corresponds to Quanty mode `i`; the
-# user-supplied `mode_map` maps that to (site_name, label) in MOADyna.
-function _bitstring_to_words!(buf::AbstractVector{UInt64},
-                              bitstr::AbstractString,
-                              encoding,
-                              mode_map,
-                              nfermion::Int)
-    fill!(buf, UInt64(0))
-    length(bitstr) == nfermion || throw(ArgumentError(
-        "Determinant `$bitstr` length $(length(bitstr)) ≠ NFermionic modes $nfermion"))
-    @inbounds for (i, ch) in enumerate(bitstr)
-        # Quanty mode index is 0-based; the i-th character (i in 1..nfermion)
-        # corresponds to mode (i - 1).
-        ch === '1' || ch === '0' ||
-            throw(ArgumentError("Bit string contains non-binary char: `$bitstr`"))
-        ch === '1' || continue
-        qmode = i - 1
-        site_name, label = _lookup_mode(mode_map, qmode)
-        # Resolve the bit position in MOADyna's encoding.
-        entry = mode_entry(encoding, site_name, _splat(label))
-        # FermionSite modes are 1-bit. Set that bit.
-        # This reader handles Quanty wavefunctions over fermionic modes only.
-        buf[entry.word_idx] |= UInt64(1) << entry.bit_offset
+# File modes run from left to right. Each occupied mode crosses all previously
+# placed creation operators whose target positions are higher.
+function _bitstring_to_words!(buf, bitstr, positions)
+    fill!(buf, 0)
+    length(bitstr) == length(positions) || throw(ArgumentError(
+        "Determinant `$bitstr` does not match the declared number of fermionic modes."))
+    inversions = 0
+    for (ch, bit) in zip(bitstr, positions)
+        ch == '0' && continue
+        ch == '1' || throw(ArgumentError("Invalid binary determinant `$bitstr`."))
+        word, offset = (bit ÷ 64) + 1, bit % 64
+        inversions += count_ones(buf[word] >> offset)
+        for w in word+1:length(buf)
+            inversions += count_ones(buf[w])
+        end
+        buf[word] |= UInt64(1) << offset
     end
-    return buf
+    return isodd(inversions) ? -1 : 1
 end

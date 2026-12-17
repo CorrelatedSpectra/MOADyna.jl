@@ -32,19 +32,9 @@ end
 end
 
 @testset "atomic_parameters — config normalisation accepts variants" begin
-    # All of these should canonicalise to "3d8" and return identical results.
-    p_canonical = atomic_parameters(:Ni, "3d8")
-    @test atomic_parameters(:Ni, "3d^8").configuration == "3d8"
-    @test atomic_parameters(:Ni, "3D8").configuration == "3d8"
-    @test atomic_parameters(:Ni, " 3d8 ").configuration == "3d8"
-    @test atomic_parameters(:Ni, "3d_8").configuration == "3d8"
-    # Same numeric content.
-    @test atomic_parameters(:Ni, "3d^8").Fdd.F2 == p_canonical.Fdd.F2
-
-    # Multi-shell: "3d8 2p5" reorders to "2p5 3d8".
-    # (Ni "2p5 3d9" exists in the dict — this just exercises normalisation.)
-    norm = MOADyna.AtomicParameters._normalize_config("3d9 2p5")
-    @test norm == "2p5 3d9"
+    ref = atomic_parameters(:Ni, "3d8")
+    @test all(isequal(atomic_parameters(:Ni, s), ref) for s in ("3d^8", "3D8", " 3d8 ", "3d_8"))
+    @test MOADyna.AtomicParameters._normalize_config("3d9 2p5") == "2p5 3d9"
 end
 
 @testset "atomic_parameters — primary form covers 4d block" begin
@@ -60,46 +50,10 @@ end
     @test occursin("4d", p4d.configuration)
 end
 
-@testset "atomic_parameters — sugar miss points at primary form" begin
-    # Ti⁴⁺ ground would be 3d⁰ (closed shell) — not tabulated. The error
-    # should point at the primary form and list available ground configs.
-    saved_moad = get(ENV, "MOADYNA_COWAN", nothing)
-    saved_ttmult = get(ENV, "TTMULT", nothing)
-    saved_moad   !== nothing && delete!(ENV, "MOADYNA_COWAN")
-    saved_ttmult !== nothing && delete!(ENV, "TTMULT")
-    try
-        err = nothing
-        try
-            atomic_parameters(:Ti; charge = 4)
-        catch e
-            err = e
-        end
-        @test err isa ArgumentError
-        @test occursin("ground", err.msg)
-        @test occursin("atomic_parameters(:Ti", err.msg)
-    finally
-        saved_moad   !== nothing && (ENV["MOADYNA_COWAN"] = saved_moad)
-        saved_ttmult !== nothing && (ENV["TTMULT"]    = saved_ttmult)
-    end
-end
-
-@testset "atomic_parameters — primary form rejects unknown config" begin
-    saved_moad = get(ENV, "MOADYNA_COWAN", nothing)
-    saved_ttmult = get(ENV, "TTMULT", nothing)
-    saved_moad   !== nothing && delete!(ENV, "MOADYNA_COWAN")
-    saved_ttmult !== nothing && delete!(ENV, "TTMULT")
-    try
-        err = nothing
-        try
-            atomic_parameters(:Ni, "5g7")   # nonsense for Ni
-        catch e
-            err = e
-        end
-        @test err isa ArgumentError
-        @test occursin("Static coverage", err.msg)
-    finally
-        saved_moad   !== nothing && (ENV["MOADYNA_COWAN"] = saved_moad)
-        saved_ttmult !== nothing && (ENV["TTMULT"]    = saved_ttmult)
+@testset "Configurations outside the static table" begin
+    withenv("MOADYNA_COWAN" => nothing, "TTMULT" => nothing) do
+        @test_throws r"(?s)ground.*atomic_parameters\(:Ti" atomic_parameters(:Ti; charge=4)
+        @test_throws "Static coverage" atomic_parameters(:Ni, "5g7")
     end
 end
 
@@ -115,15 +69,8 @@ end
     # be interpreted as an L_{2,3} core hole.
     p_bare    = atomic_parameters(:Ni, "3d8")
     p_with_2p = atomic_parameters(:Ni, "2p6 3d8")
-    # Direct `==` would mis-handle NaN (NaN != NaN); compare field-by-field
-    # treating NaN as equal-to-NaN.
     @test isequal(p_bare, p_with_2p)
-    # Both must show the closed-shell signature: no 2p hole anywhere.
-    @test p_with_2p.configuration == "3d8"
-    @test isnan(p_with_2p.Fpd.F2)
-    @test isnan(p_with_2p.Gpd.G1)
-    @test isnan(p_with_2p.Gpd.G3)
-    @test isnan(p_with_2p.zeta.p)
+    @test all(isnan, (p_with_2p.Fpd.F2, p_with_2p.Gpd..., p_with_2p.zeta.p))
     # Direct stripping check on the normaliser.
     @test MOADyna.AtomicParameters._normalize_config("2p6 3d8") == "3d8"
     @test MOADyna.AtomicParameters._normalize_config("3d10 4f2") == "4f2"
@@ -137,6 +84,7 @@ end
     # Duplicate shell labels and over-capacity
     # occupancies (s≤2, p≤6, d≤10, f≤14, g≤18) must be rejected before
     # they reach Cowan.
+    @test_throws ArgumentError atomic_parameters(:Ni, "1p6 3d8")
     @test_throws ArgumentError atomic_parameters(:Ni, "3d8 3d2")    # duplicate
     @test_throws ArgumentError atomic_parameters(:Ni, "3d11")       # over-cap d
     @test_throws ArgumentError atomic_parameters(:Pr, "4f15")       # over-cap f

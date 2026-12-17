@@ -1,41 +1,22 @@
 """
-    expectation_table(sys, basis::AbstractBasis,
-                      ops_list::AbstractVector{<:Pair{<:AbstractString, <:OperatorSum}};
-                      digits::Int = 3,
-                      header::Bool = true) -> String
+    expectation_table(sys, basis, ops_list; digits=3, header=true) -> String
+    expectation_table(states, ops_list; digits=3, header=true) -> String
 
-Pretty-printed table of `⟨ψ_i | O_j | ψ_i⟩` for each (eigenstate, operator)
-pair.
+Report the energy and the real part of each expectation value for all
+eigenstates. Supply Hermitian operators as `"name" => operator` pairs.
+An `Eigenstates` or `SelectedEigen` result carries its own basis.
 
-`sys` is the result of `MOADyna.ED.eigen(H, basis; n=...)` and provides
-`sys.values::Vector{Float64}` and `sys.vectors::Matrix` (one eigenstate per
-column). `ops_list` maps a column-name string to an `OperatorSum`; each
-operator is `compile`d + `assemble`d on `basis` once. Each `OperatorSum` is
-assumed Hermitian, so the real part of `⟨ψ|O|ψ⟩` is reported (the imaginary
-part is dropped silently — the caller is responsible for handing in
-Hermitian operators).
-
-# Arguments
-- `sys`        — eigensystem with `.values` and `.vectors`.
-- `basis`      — `AbstractBasis` against which `sys` was diagonalized.
-- `ops_list`   — `Vector` of `name => OperatorSum` pairs.
-
-# Keyword arguments
-| kwarg     | default | meaning                                    |
-|-----------|---------|--------------------------------------------|
-| `digits`  | `3`     | decimal places for E and ⟨O⟩ entries.      |
-| `header`  | `true`  | emit a header row (`i  E  <op1>  <op2> …`).|
-
-# Returns
-A `String` with one row per eigenstate and one column per operator
-(plus an `i` and `E` column on the left).
+`digits` controls rounding. Set `header=false` to omit the column names.
 """
+expectation_table(sys::Union{Eigenstates,SelectedEigen}, ops_list; kwargs...) =
+    expectation_table(sys, sys.basis, ops_list; kwargs...)
+
 function expectation_table(sys, basis::AbstractBasis,
                            ops_list::AbstractVector{<:Pair{<:AbstractString, <:OperatorSum}};
                            digits::Int = 3,
                            header::Bool = true)
-    n_states = size(sys.vectors, 2)
-    matrices = [assemble(compile(op, basis), basis) for (_, op) in ops_list]
+    sys = _eigenpairs(sys, basis)
+    n_states = length(sys.values)
     names    = String[String(name) for (name, _) in ops_list]
 
     # Compute everything first so column widths can size to content.
@@ -43,11 +24,11 @@ function expectation_table(sys, basis::AbstractBasis,
     i_strs = [string(i) for i in 1:n_states]
     E_strs = [fmt(sys.values[i]) for i in 1:n_states]
     val_strs = Matrix{String}(undef, n_states, length(ops_list))
-    for j in eachindex(matrices)
-        M = matrices[j]
+    for (j, (_, op)) in enumerate(ops_list)
+        M = matrixfree(op, basis)
+        MV = n_states == 0 ? sys.vectors : M * sys.vectors
         for i in 1:n_states
-            ψ = @view sys.vectors[:, i]
-            val_strs[i, j] = fmt(real(dot(ψ, M * ψ)))
+            val_strs[i, j] = fmt(real(dot(@view(sys.vectors[:, i]), @view(MV[:, i]))))
         end
     end
 

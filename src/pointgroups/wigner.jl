@@ -39,20 +39,23 @@ end
 function _zyz_euler(R::SMatrix{3,3,Float64,9})
     # Conventions: R = R_z(α) R_y(β) R_z(γ).
     # cos β = R_zz; sin β ≥ 0 by branch choice.
+    # The transverse components resolve the poles without the loss of
+    # precision in acos(±1 + δ) after conjugating a group.
     cβ = clamp(R[3, 3], -1.0, 1.0)
-    β  = acos(cβ)
-    if abs(sin(β)) < 1e-12
+    if hypot(R[1, 3], R[2, 3]) < 1e-12
+        β = cβ > 0 ? 0.0 : Float64(π)
         # Gimbal: β = 0 or π. Set γ = 0, absorb into α.
         if cβ > 0
             # β = 0: R = R_z(α + γ). Pull α from upper-left rotation.
             α = atan(R[2, 1], R[1, 1])
             γ = 0.0
         else
-            # β = π: R = R_z(α) diag(1,-1,-1) R_z(γ). Combined R[1,1] = cos(α-γ).
+            # β = π: R = R_z(α - γ) R_y(π).
             α = atan(-R[2, 1], -R[1, 1])
             γ = 0.0
         end
     else
+        β = acos(cβ)
         α = atan(R[2, 3], R[1, 3])
         γ = atan(R[3, 2], -R[3, 1])
     end
