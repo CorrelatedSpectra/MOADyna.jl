@@ -73,6 +73,7 @@ using MOADyna
     include("responses/runtests.jl")
 
     @testset "Spectroscopy" begin
+        include("spectroscopy/fixtures.jl")
         include("spectroscopy/test_types.jl")
         include("spectroscopy/test_defaults.jl")
         include("spectroscopy/test_kwarg_aliases.jl")
@@ -85,11 +86,9 @@ using MOADyna
         include("spectroscopy/test_rixs_solver.jl")
         include("spectroscopy/test_fluorescence_yield.jl")
         include("spectroscopy/test_matrixfree.jl")
-        include("spectroscopy/test_conductivity.jl")
-        include("spectroscopy/test_structure_factor.jl")
+        include("spectroscopy/test_one_sided_observables.jl")
         include("spectroscopy/test_finite_T_spectra.jl")
         include("spectroscopy/test_kubo.jl")
-        include("spectroscopy/test_threaded_kubo.jl")
     end
 
     @testset "Gradients" begin

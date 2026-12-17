@@ -1,97 +1,62 @@
-# =====================================================================
-# MOADyna.Spectroscopy — kubo_response: full Kubo retarded χ_AB(ω,T) (Item C)
-# =====================================================================
-#
-# Validated against the closed-form two-level susceptibility. A single fermion
-# in two modes (N=1 sector → exactly two states |10⟩, |01⟩ at energies ε₁, ε₂)
-# with the "σ_x" operator A = c†₁c₂ + c†₂c₁ gives
-#
-#   χ(ω,T) = (w₁ − w₂) [ 1/(ω + iΓ/2 − Δ) − 1/(ω + iΓ/2 + Δ) ],  Δ = ε₂ − ε₁,
-#
-# with wₖ = e^{−βEₖ}/Z. This is the exact two-level Kubo response.
+struct KuboThreadControlProbe{T,Ti<:Integer} <: AbstractMatrix{T}
+    parent::SparseMatrixCSC{T,Ti}
+    eigen_modes::Vector{Any}
+end
+Base.size(H::KuboThreadControlProbe) = size(H.parent)
+Base.getindex(H::KuboThreadControlProbe,i::Int,j::Int) = H.parent[i,j]
+function LinearAlgebra.eigen(H::KuboThreadControlProbe,b::EagerBasis;kwargs...)
+    push!(H.eigen_modes,get(kwargs,:threaded,:missing))
+    eigen(H.parent,b;kwargs...)
+end
 
-using Test
-using LinearAlgebra
-using SparseArrays
-using MOADyna
-using MOADyna: kubo_response
-using MOADyna.Spectroscopy: SpectraTensor
-
-@testset "kubo_response (Item C)" begin
+@testset "Kubo susceptibility and cross channels" begin
     s = FermionSite{2}(:s)
     h = Hilbert(:s => s)
-    ε1, ε2 = -1.0, 2.0
-    H_op  = ε1 * n(s, 1) + ε2 * n(s, 2)
-    basis = EagerBasis(h, n_fermion(h) == 1)          # 2 states: |10⟩, |01⟩
-    H_sp  = assemble(compile(H_op, basis), basis)
-    A     = cdag(s, 1) * c(s, 2) + cdag(s, 2) * c(s, 1)   # σ_x
+    b = basis(h, n_fermion(h) == 1)
+    op = -1.0n(s, 1) + 2.0n(s, 2)
+    H = assemble(op, b)
+    hop = cdag(s, 1)*c(s, 2)
+    A, B = hop + hop', im * (hop - hop')
+    ω = collect(range(-6., 6.; length=200))
+    args = (; ω_grid=ω, Γ=0.2)
+    τ, Δ = 0.9, 3.
+    positive, negative = inv.(ω .+ 0.1im .- Δ), inv.(ω .+ 0.1im .+ Δ)
+    dw = tanh(Δ/(2τ))
+    χ = kubo_response(H, b, A, A; temperature=τ, args...)
+    @test χ.tensor ≈ dw .* (positive - negative) atol=1e-10
+    @test χ.Eg == -1. && χ.metadata[:drude_excluded] && χ.metadata[:observable] == :kubo_chi
+    @test kubo_response(H, b, A, A; T=0., args...).tensor ≈ positive - negative
+    mf = matrixfree(op, b)
+    cross = kubo_response(mf, b, [A], [A, B]; T=τ, args...)
+    @test size(cross.tensor) == (1, 2, length(ω))
+    @test cross.tensor[1,1,:] ≈ χ.tensor
+    @test cross.tensor[1,2,:] ≈ -im * dw .* (positive + negative) atol=1e-10
+    other = basis(h, n_fermion(h) == 1)
+    @test_throws ArgumentError kubo_response(mf, other, A, B; T=τ, args...)
+    @test_throws DimensionMismatch kubo_response(H, basis(h), A, B; T=τ, args...)
+    @test_throws ArgumentError kubo_response(assemble(hop, b), b, A, B; T=τ, args...)
+    @test_throws UndefKeywordError kubo_response(H, b, A, A; args...)
+    @test_throws ArgumentError kubo_response(H, b, A, A; temperature=τ)
+    @test_throws ArgumentError kubo_response(H, b, A, A; T=τ, args..., threaded=:invalid)
+    @test_throws ArgumentError kubo_response(H, b, A, A; T=τ, ω_grid=ω, Γ=-0.5)
+    one = @test_logs (:warn,) kubo_response(H, b, A, A; T=τ, N_eigs=1, args...)
+    @test iszero(one.tensor) && one.metadata[:N_eigs] == 1
+end
 
-    Γ  = 0.2
-    ωs = collect(range(-6.0, 6.0; length = 200))
-    τ  = 0.9
-    Δ  = ε2 - ε1
-    E0 = ε1
-
-    # analytic reference
-    Zp = 1 + exp(-Δ / τ)
-    w1, w2 = 1 / Zp, exp(-Δ / τ) / Zp
-    ref = [(w1 - w2) * (1 / (ω + im * Γ / 2 - Δ) - 1 / (ω + im * Γ / 2 + Δ)) for ω in ωs]
-
-    χ = kubo_response(H_sp, basis, A, A; temperature = τ, ω_grid = ωs, Γ = Γ)
-    @test χ isa SpectraTensor
-    @test eltype(χ.tensor) == ComplexF64
-    @test ndims(χ.tensor) == 1
-    @test maximum(abs, χ.tensor .- ref) < 1e-10
-    @test χ.metadata[:drude_excluded] === true
-    @test χ.metadata[:observable] === :kubo_chi
-    @test χ.Eg ≈ E0 atol = 1e-12
-
-    # operator-vector form → (N_A, N_B, n_ω) tensor
-    χv = kubo_response(H_sp, basis, [A], [A]; temperature = τ, ω_grid = ωs, Γ = Γ)
-    @test size(χv.tensor) == (1, 1, length(ωs))
-    @test maximum(abs, χv.tensor[1, 1, :] .- ref) < 1e-10
-
-    # cross-correlator A ≠ B: with B = i·(c†₁c₂ − c†₂c₁) ("σ_y"), the off-diagonal
-    # matrix elements pick up ±i, giving a distinct (purely reactive at ω=0) χ_AB.
-    By = im * (cdag(s, 1) * c(s, 2) - cdag(s, 2) * c(s, 1))
-    χxy = kubo_response(H_sp, basis, A, By; temperature = τ, ω_grid = ωs, Γ = Γ)
-    # A₁₂=A₂₁=1; By₁₂=+i, By₂₁=−i (By Hermitian). Numerator is A_{mn}·B_{nm}:
-    #   (m,n)=(1,2): (w1−w2)·A₁₂·By₂₁ /(ω+iΓ/2−Δ) = (w1−w2)(−i)/(ω+iΓ/2−Δ)
-    #   (m,n)=(2,1): (w2−w1)·A₂₁·By₁₂ /(ω+iΓ/2+Δ) = (w1−w2)(−i)/(ω+iΓ/2+Δ)
-    refxy = [(w1 - w2) * (-im) * (1 / (ω + im * Γ / 2 - Δ) + 1 / (ω + im * Γ / 2 + Δ)) for ω in ωs]
-    @test maximum(abs, χxy.tensor .- refxy) < 1e-10
-
-    # required kwargs
-    @test_throws UndefKeywordError kubo_response(H_sp, basis, A, A; ω_grid = ωs, Γ = Γ)
-    @test_throws ArgumentError kubo_response(H_sp, basis, A, A; temperature = τ, Γ = Γ)
-
-    # N_eigs truncation: project onto the single ground state → no pairs → χ = 0,
-    # with a warning that both initial and final states are truncated.
-    χp = @test_logs (:warn,) match_mode = :any kubo_response(
-        H_sp, basis, A, A; temperature = τ, ω_grid = ωs, Γ = Γ, N_eigs = 1)
-    @test maximum(abs, χp.tensor) < 1e-12
-    @test χp.metadata[:N_eigs] == 1
-
-    # temperature = 0 → only the ground state is occupied (w₁=1, w₂=0).
-    χ0 = kubo_response(H_sp, basis, A, A; temperature = 0.0, ω_grid = ωs, Γ = Γ)
-    ref0 = [1.0 * (1 / (ω + im * Γ / 2 - Δ) - 1 / (ω + im * Γ / 2 + Δ)) for ω in ωs]
-    @test maximum(abs, χ0.tensor .- ref0) < 1e-10
-
-    # --- N_eigs must not split a degenerate manifold ----------------------
-    # One fermion in 3 modes: |100⟩,|010⟩ degenerate (E=-1), |001⟩ at E=+3.
-    s3 = FermionSite{3}(:t)
-    h3 = Hilbert(:t => s3)
-    Hdeg = -1.0 * (n(s3, 1) + n(s3, 2)) + 3.0 * n(s3, 3)
-    b3   = EagerBasis(h3, n_fermion(h3) == 1)                 # 3 states
-    Hdeg_sp = assemble(compile(Hdeg, b3), b3)
-    Adeg = cdag(s3, 1) * c(s3, 3) + cdag(s3, 3) * c(s3, 1) +
-           cdag(s3, 2) * c(s3, 3) + cdag(s3, 3) * c(s3, 2)
-    # N_eigs = 1 cuts the 2-fold degenerate ground manifold → raise.
-    @test_throws ArgumentError kubo_response(Hdeg_sp, b3, Adeg, Adeg;
-                                temperature = 0.5, ω_grid = ωs, Γ = Γ, N_eigs = 1)
-    # N_eigs = 2 keeps the full degenerate manifold → no raise.
-    χ2 = @test_logs (:warn,) match_mode = :any kubo_response(
-        Hdeg_sp, b3, Adeg, Adeg; temperature = 0.5, ω_grid = ωs, Γ = Γ, N_eigs = 2)
-    @test χ2 isa SpectraTensor
-    @test χ2.metadata[:N_eigs] == 2
+@testset "Projected Kubo sum, threading and multiplet boundaries" begin
+    (; s, b, H, incoming, εi) = _three_level_spectrum(; εi=3., εf=11.)
+    A = incoming + incoming'
+    τ, ω = 0.7, -2.:0.25:4.
+    args = (; ω_grid=ω, Γ=0.3, T=τ, N_eigs=2, threaded=false)
+    reference = tanh(εi/(2τ)) .* (inv.(ω .+ 0.15im .- εi) - inv.(ω .+ 0.15im .+ εi))
+    probe = KuboThreadControlProbe(H, Any[])
+    for action in (H, probe, matrixfree(3.0n(s, 2) + 11.0n(s, 3), b))
+        projected = @test_logs (:warn,) kubo_response(action, b, A, A; args...)
+        @test projected.tensor ≈ reference atol=1e-11
+    end
+    @test probe.eigen_modes == [false]
+    degenerate = assemble(3.0n(s, 3), b)
+    @test_throws ArgumentError kubo_response(degenerate, b, A, A; args..., N_eigs=1)
+    pair = @test_logs (:warn,) kubo_response(degenerate, b, A, A; args...)
+    @test pair.metadata[:n_states_used] == 2 && iszero(pair.tensor)
 end

@@ -1,44 +1,11 @@
-# =====================================================================
-# LanczosChunk + SpectraTensor — spectroscopy result types
-# =====================================================================
-#
-# Data carriers passed between the spectroscopy entry points (`xas`,
-# `rixs`, `fluorescence_yield`) and the post-processing helpers
-# (`re_broaden`, `polarise`, `poles`, `evaluate_on_grid`,
-# `save_spectra`, …).
-
 """
-    LanczosChunk{T<:Number}
+    LanczosChunk{T}
 
-One block-Lanczos run, stored in a form that lets the cf machinery
-re-evaluate the user-basis correlator at any frequency / Γ without
-re-running matvecs.
-
-Fields:
-
-- `α::Vector{Matrix{T}}` — block-α stack, one matrix per Lanczos
-  iteration; `α[k]` is `B_active × B_active`.
-- `β::Vector{Matrix{T}}` — block-β stack, one per inner-recurrence step.
-- `R::Matrix{T}` — initial QR factor of shape `B_active × B_raw`.
-  `X_raw = V₁ · R` with `V₁` orthonormal. The user-basis correlator
-  reads `R† · G₁(z) · R`. When the starting block has linearly
-  dependent columns (symmetry-induced channel deflation), `B_active <
-  B_raw` and `R` is rectangular; the output tensor still keeps the
-  user's `B_raw` dimensions, recovered via the `R` sandwich.
-- `raw_block_size::Int` — `B_raw`, the user's input dimensionality.
-- `ψ_index::Int` — 1-based index of the input ψ this chunk corresponds
-  to.
-- `ω_in_index::Int` — 1-based index of the incident-energy point this
-  chunk corresponds to (0 for XAS / FY which have no `ω_in`).
-- `n_iter::Int` — actual number of block-Lanczos iterations reached
-  (after deflation / convergence).
-- `converged::Bool` — whether the soft-stop convergence condition
-  fired before `n_iter` (i.e., `‖β‖_F / ‖β_1‖_F` dropped below `tol`
-  for ≥ `min_iter` consecutive steps).
-
-In all three spectroscopy pipelines `T = Complex{Real}` (the cf
-machinery carries `iΓ/2`), regardless of whether the eventual
-`SpectraTensor` element type is real (FY) or complex (XAS / RIXS).
+Projected Hamiltonian blocks `α`, `β` and the source factor `R` from one
+Lanczos run. Columns of `R` retain the original transition order even after
+rank deflation. `ψ_index` selects the initial state and `ω_in_index` selects
+the incident energy for RIXS (zero for XAS and fluorescence yield).
+A dark transition has zero `R`, zero iterations and no spectral weight.
 """
 struct LanczosChunk{T<:Number}
     α::Vector{Matrix{T}}
@@ -52,44 +19,16 @@ struct LanczosChunk{T<:Number}
 end
 
 """
-    SpectraTensor{S<:Number, T<:Real, N, F}
+    SpectraTensor{S,T,N,F}
 
-Result of an `xas`, `rixs`, or `fluorescence_yield` call. Parametric in
-four type parameters:
+A spectrum with an `N`-dimensional array `tensor` of element type `S`,
+sampled on `ω_grid` of type `F`. RIXS uses a pair of incident and energy-loss
+grids. Frequency axes come last, preceded by any polarisation and state axes.
+`Eg` is the reference energy. `block_size` counts the source columns before
+deflation. `metadata` records the observable and calculation settings.
 
-- `S` — element type of the spectral tensor. `Complex{T}` for XAS / RIXS
-  (the Green's-function-valued correlator carries phase information for
-  e.g. circular polarisation); real `T` for fluorescence yield (the
-  analytic ω_out integral has already extracted the real spectral
-  weight).
-- `T` — underlying real precision (typically `Float64`).
-- `N` — number of dimensions of `tensor`. Set by input dispatch:
-  scalar XAS → `N = 1`; XAS with operator vector → `N = 3`; RIXS
-  scalar → `N = 2`; RIXS with operator vectors → `N = 6`; FY
-  scalar → `N = 1`. List-of-ψ inputs add one leading axis.
-- `F` — type of the `ω_grid` field. `AbstractRange{T}` for XAS / FY,
-  `NTuple{2, AbstractRange{T}}` for RIXS.
-
-Fields:
-
-- `tensor::Array{S, N}` — the spectral tensor, shape per the dispatch
-  table.
-- `chunks::Union{Nothing, Vector{LanczosChunk{Complex{T}}}}` — list of
-  block-Lanczos chunks underlying the tensor. Populated for fresh
-  spectroscopy results; set to `nothing` for algebra-derived results
-  (sums, scalar multiples, polarisation contractions) which no longer
-  correspond to a single Lanczos run.
-- `ω_grid::F` — the frequency grid(s) along which the tensor is
-  sampled. `AbstractRange` for single-axis spectra (XAS / FY), tuple
-  `(ω_in_grid, ω_out_grid)` for RIXS.
-- `Eg::Float64` — the ground-state energy used as the zero-frequency
-  reference in the Green's-function denominator
-  `(ω + Eg + iΓ/2) · I − H`.
-- `block_size::Int` — `B` at the outer-Lanczos level (`B_raw` for the
-  outer block, useful for downstream sanity checks).
-- `metadata::Dict{Symbol,Any}` — non-numerical context: operator names,
-  Γ values, edge label, convergence flag, restrictions, auto-range
-  diagnostics, MOADyna version, timestamp, etc.
+When available, `chunks` stores Lanczos data with real precision `T`.
+Algebraic combinations and thermal averages retain only the sampled tensor.
 """
 struct SpectraTensor{S<:Number, T<:Real, N, F}
     tensor::Array{S, N}
@@ -99,18 +38,56 @@ struct SpectraTensor{S<:Number, T<:Real, N, F}
     block_size::Int
     metadata::Dict{Symbol,Any}
 
-    # Explicit inner constructor. This suppresses the auto-generated
-    # argument-inferring constructor, whose `T` is unbound whenever
-    # `chunks === nothing`: `T` appears only inside the `Union`, so it
-    # cannot be recovered from the arguments. Every call site already
-    # supplies all four parameters explicitly.
     function SpectraTensor{S, T, N, F}(tensor, chunks, ω_grid, Eg,
                                        block_size, metadata) where {S<:Number, T<:Real, N, F}
         return new{S, T, N, F}(tensor, chunks, ω_grid, Eg, block_size, metadata)
     end
 end
 
-# --- show -------------------------------------------------------------------
+# Derived results keep the Lanczos precision even when they drop the chunks.
+function _derived_spectrum(s::SpectraTensor{S,T}, tensor, metadata;
+                           chunks=nothing, grid=s.ω_grid, Eg=s.Eg) where {S,T}
+    return SpectraTensor{eltype(tensor),T,ndims(tensor),typeof(grid)}(
+        tensor, chunks, grid, Eg, s.block_size, metadata)
+end
+
+"""
+    find_chunk(result; ψ_index=1, ω_in_index=0)
+
+Find the retained Lanczos data for a state and, for RIXS, an incident grid index.
+"""
+function find_chunk(result::SpectraTensor; ψ_index::Int=1, ω_in_index::Int=0)
+    result.chunks === nothing && throw(ArgumentError("this spectrum has no retained chunks"))
+    for c in result.chunks
+        c.ψ_index == ψ_index && c.ω_in_index == ω_in_index && return c
+    end
+    throw(ArgumentError("no chunk for ψ_index=$ψ_index and ω_in_index=$ω_in_index"))
+end
+
+struct BlockTriDiagonal{T<:Number}
+    α::Vector{Matrix{T}}
+    β::Vector{Matrix{T}}
+    R::Matrix{T}
+end
+tridiagonal(c::LanczosChunk) = BlockTriDiagonal(c.α, c.β, c.R)
+
+function _chunk_response(c::LanczosChunk{T}, Eg, Γ) where {T}
+    β = length(c.β) == length(c.α) ? c.β[1:end-1] : c.β
+    return Responses.LanczosResponse{T}(c.α, β, c.R, Float64(Eg), Float64(Γ), 1,
+                                        one(T), c.converged)
+end
+
+"""
+    poles(result; ψ_index=1, ω_in_index=0)
+
+Return the absolute energies `E` and residue matrices `weight` of one chunk.
+Its response is the sum of `weight / (ω + result.Eg + im*Γ/2 - E)`.
+"""
+function poles(result::SpectraTensor; ψ_index::Int=1, ω_in_index::Int=0)
+    c = find_chunk(result; ψ_index, ω_in_index)
+    P = Responses.to_pole(_chunk_response(c, result.Eg, 0))
+    return [(E=p + P.Eg, weight=r) for (p, r) in zip(P.poles, P.residues)]
+end
 
 function Base.show(io::IO, c::LanczosChunk{T}) where {T}
     print(io, "LanczosChunk{", T, "}(",

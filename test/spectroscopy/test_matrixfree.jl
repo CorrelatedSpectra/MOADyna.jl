@@ -1,12 +1,10 @@
 @testset "Matrix-free spectra" begin
-    using LinearAlgebra, SparseArrays
-
     site = SpinSite{1}(:spin)
     b = basis(Hilbert(:spin => site))
     sx, sy, sz = S(site)
     H = 0.7sz + 0.2sx + 0.1sy + 0.4sz * sz
     A = matrixfree(H, b)
-    M = assemble(compile(H, b), b)
+    M = assemble(H, b)
     E = eigen(Hermitian(Matrix(M)))
     ψ, Eg = E.vectors[:, 1], E.values[1]
     transitions = [sx + 0.3sz, sy + 0.2sx]
@@ -60,8 +58,7 @@
     Ai, Af = matrixfree(Hi, bi), matrixfree(Hf, bf)
     incoming = [matrixfree(t, bi, bg) for t in Tin]
     outgoing = [matrixfree(t, bi, bf) for t in Tout]
-    Mi, Mf = assemble(compile(Hi, all_states), all_states),
-             assemble(compile(Hf, all_states), all_states)
+    Mi, Mf = assemble(Hi, all_states), assemble(Hf, all_states)
     ψg = ComplexF64[1]
     ψfull = embed(ψg, bg => all_states)
     settings = (; settings..., Eg=0.0, ω_in_grid=range(3.9, 5.1; length=2),
@@ -80,6 +77,20 @@
     fr = fluorescence_yield(Mi, all_states, Tin, Tout, ψfull; fy_settings...)
     fm = fluorescence_yield(Ai, bi, incoming, outgoing, ψg; fy_settings...)
     @test fm.tensor ≈ fr.tensor atol=1e-10
+
+    for (F, I) in ((Af, Ai), (sparse(Af), sparse(Ai)))
+        x = xas(I, bi, Tin, ψg; initial_basis=bg, Eg=0., Γ=0.4, ω_grid=grid, tuning...)
+        r = rixs(F, I, bf, Tin, Tout, ψg; initial_basis=bg, intermediate_basis=bi, settings...)
+        y = fluorescence_yield(I, bi, Tin, Tout, ψg; initial_basis=bg, final_basis=bf, fy_settings...)
+        @test x.tensor ≈ xr.tensor atol=1e-10
+        @test r.tensor ≈ reference.tensor atol=1e-10
+        @test y.tensor ≈ fr.tensor atol=1e-10
+    end
+    other_bf = basis(h, bf.restrictions...)
+    mismatched = [first(outgoing), matrixfree(last(Tout), bi, other_bf)]
+    @test_throws ArgumentError fluorescence_yield(Ai, bi, incoming, mismatched, ψg; fy_settings...)
+    @test_throws ArgumentError fluorescence_yield(Ai, bi, incoming, outgoing, ψg;
+                                                  final_basis=other_bf, fy_settings...)
 
     gs = eigen(Hi, h; restrictions=bg.restrictions, adaptive=true, backend=:matrixfree)
     spectra_settings = (; Γ_intermediate=0.4, Γ_final=0.3,

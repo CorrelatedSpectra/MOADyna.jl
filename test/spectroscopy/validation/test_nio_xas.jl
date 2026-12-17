@@ -147,15 +147,17 @@
     Γ  = 0.6
     ωs = range(-15.0, 25.0; length = 801)
 
+    ref = readdlm(joinpath(ref_dir, "XAS_lanczos_cont_frac.txt"))
+    options = (; ω_grid=ωs, Γ, Eg, krylovdim=200)
+    result_x, result_y, result_z = map((T_x, T_y, T_z)) do T
+        xas(H_xas_sp, basis_xas, T, ψg_in_xas; options...)
+    end
     @testset "(a) scalar x polarisation vs reference" begin
-        result_x = xas(H_xas_sp, basis_xas, T_x, ψg_in_xas;
-                       ω_grid = ωs, Γ = Γ, Eg = Eg, krylovdim = 200)
         @test eltype(result_x.tensor) === ComplexF64
         @test length(result_x.tensor) == 801
 
         # Reference (PyQuanty):
         # cols 1=ω, 2=Re XAS_x, 3=Im XAS_x, 4=Re XAS_y, 5=Im XAS_y, 6=Re XAS_z, 7=Im XAS_z.
-        ref = readdlm(joinpath(ref_dir, "XAS_lanczos_cont_frac.txt"))
         @test size(ref, 1) == 801
         ref_x = complex.(ref[:, 2], ref[:, 3])
 
@@ -167,18 +169,12 @@
     end
 
     @testset "(a) scalar y polarisation vs reference" begin
-        result_y = xas(H_xas_sp, basis_xas, T_y, ψg_in_xas;
-                       ω_grid = ωs, Γ = Γ, Eg = Eg, krylovdim = 200)
-        ref = readdlm(joinpath(ref_dir, "XAS_lanczos_cont_frac.txt"))
         ref_y = complex.(ref[:, 4], ref[:, 5])
         peak = maximum(abs, ref_y)
         @test maximum(abs, result_y.tensor .- ref_y) / peak < 1e-4
     end
 
     @testset "(a) scalar z polarisation vs reference" begin
-        result_z = xas(H_xas_sp, basis_xas, T_z, ψg_in_xas;
-                       ω_grid = ωs, Γ = Γ, Eg = Eg, krylovdim = 200)
-        ref = readdlm(joinpath(ref_dir, "XAS_lanczos_cont_frac.txt"))
         ref_z = complex.(ref[:, 6], ref[:, 7])
         peak = maximum(abs, ref_z)
         @test maximum(abs, result_z.tensor .- ref_z) / peak < 1e-4
@@ -188,10 +184,8 @@
     # 7b — Tensor-form XAS contracted with single polarisation matches
     #      the corresponding scalar XAS (within Krylov truncation tol)
     # ---------------------------------------------------------------
+    result_tensor = xas(H_xas_sp, basis_xas, [T_x, T_y, T_z], ψg_in_xas; options...)
     @testset "(b) tensor-form contraction self-consistency" begin
-        T_vec = [T_x, T_y, T_z]
-        result_tensor = xas(H_xas_sp, basis_xas, T_vec, ψg_in_xas;
-                            ω_grid = ωs, Γ = Γ, Eg = Eg, krylovdim = 200)
         @test ndims(result_tensor.tensor) == 3
         @test size(result_tensor.tensor) == (3, 3, 801)
 
@@ -199,8 +193,6 @@
         ε_x = ComplexF64[1, 0, 0]
         s_x_contracted = polarise(result_tensor, ε_x)
         # Direct scalar comparison — they should agree within Krylov tol.
-        result_x = xas(H_xas_sp, basis_xas, T_x, ψg_in_xas;
-                       ω_grid = ωs, Γ = Γ, Eg = Eg, krylovdim = 200)
         s_x_scalar = -imag.(result_x.tensor)
         peak = maximum(abs, s_x_scalar)
         # Tensor and scalar paths build different Krylov subspaces (3-block
@@ -211,16 +203,12 @@
         # Same check for y and z.
         ε_y = ComplexF64[0, 1, 0]
         s_y_contracted = polarise(result_tensor, ε_y)
-        result_y = xas(H_xas_sp, basis_xas, T_y, ψg_in_xas;
-                       ω_grid = ωs, Γ = Γ, Eg = Eg, krylovdim = 200)
         s_y_scalar = -imag.(result_y.tensor)
         peak_y = maximum(abs, s_y_scalar)
         @test maximum(abs, s_y_contracted .- s_y_scalar) / peak_y < 1e-4
 
         ε_z = ComplexF64[0, 0, 1]
         s_z_contracted = polarise(result_tensor, ε_z)
-        result_z = xas(H_xas_sp, basis_xas, T_z, ψg_in_xas;
-                       ω_grid = ωs, Γ = Γ, Eg = Eg, krylovdim = 200)
         s_z_scalar = -imag.(result_z.tensor)
         peak_z = maximum(abs, s_z_scalar)
         @test maximum(abs, s_z_contracted .- s_z_scalar) / peak_z < 1e-4
@@ -231,9 +219,6 @@
     #      vs the explicit ε-contracted scalar form
     # ---------------------------------------------------------------
     @testset "(c) circular ε contraction matches explicit scalar form" begin
-        T_vec = [T_x, T_y, T_z]
-        result_tensor = xas(H_xas_sp, basis_xas, T_vec, ψg_in_xas;
-                            ω_grid = ωs, Γ = Γ, Eg = Eg, krylovdim = 200)
         # Right-circular ε_R = (1, -i, 0) / √2.
         ε_R = ComplexF64[1, -im, 0] / sqrt(2)
         s_R_tensor = polarise(result_tensor, ε_R)
@@ -277,9 +262,6 @@
     #     total than the d⁹ branch (since for NiO with these parameters
     #     the d⁸L¹⁰ component dominates ψ_g).
     @testset "(d) d⁸/d⁹ restriction-path sanity" begin
-        result_total = xas(H_xas_sp, basis_xas, T_x, ψg_in_xas;
-                           ω_grid = ωs, Γ = Γ, Eg = Eg, krylovdim = 200)
-
         # d⁸ sub-spectrum: intermediate has n_d = 9.
         result_d8 = xas(H_xas_sp, basis_xas, T_x, ψg_in_xas;
                         ω_grid = ωs, Γ = Γ, Eg = Eg, krylovdim = 200,
@@ -299,7 +281,7 @@
         end
 
         # d⁸ branch must be non-trivial.
-        peak_total = maximum(abs, result_total.tensor)
+        peak_total = maximum(abs, result_x.tensor)
         peak_d8    = maximum(abs, result_d8.tensor)
         @test peak_d8 > 0.1 * peak_total
 
@@ -321,11 +303,9 @@
     # Convenience: re-broaden round-trip on the loaded reference path
     # ---------------------------------------------------------------
     @testset "Sanity: re_broaden on a NiO XAS result matches a fresh xas() call" begin
-        result_05 = xas(H_xas_sp, basis_xas, T_x, ψg_in_xas;
-                        ω_grid = ωs, Γ = 0.6, Eg = Eg, krylovdim = 200)
         result_10 = xas(H_xas_sp, basis_xas, T_x, ψg_in_xas;
                         ω_grid = ωs, Γ = 1.0, Eg = Eg, krylovdim = 200)
-        result_rb = re_broaden(result_05; Γ = 1.0)
+        result_rb = re_broaden(result_x; Γ = 1.0)
         peak = maximum(abs, result_10.tensor)
         @test maximum(abs, result_rb.tensor .- result_10.tensor) / peak < 1e-10
     end

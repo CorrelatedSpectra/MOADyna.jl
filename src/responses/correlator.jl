@@ -50,8 +50,7 @@ function correlator(H::AbstractMatrix, basis::AbstractBasis,
     if T === nothing
         N_states === nothing && ensemble_states === nothing && ensemble_energies === nothing ||
             throw(ArgumentError("N_states and ensemble inputs require T"))
-        # Conductivity and structure factor forward the default tolerance even at T=nothing.
-        degen_tol === nothing || (form === :grid && channel === :neutral && degen_tol == _DEFAULT_DEGEN_TOL) ||
+        degen_tol === nothing ||
             throw(ArgumentError("degen_tol requires T"))
     else
         state === :ground_state && source_block === nothing && Eg === nothing ||
