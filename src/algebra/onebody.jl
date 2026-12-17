@@ -12,7 +12,8 @@ function onebody(h::AbstractMatrix{T}, modes) where {T<:Number}
     entries = collect(modes)
     n = length(entries)
     size(h) == (n, n) || throw(DimensionMismatch("matrix size must match the $n supplied modes"))
-    all(isfinite, h) || throw(ArgumentError("one-body matrix entries must be finite"))
+    values = h isa SparseMatrixCSC ? nonzeros(h) : h
+    all(isfinite, values) || throw(ArgumentError("one-body matrix entries must be finite"))
     annihilators = LadderEntry[]
     sites = Dict{Symbol,FermionSite}()
     for (site, label) in entries
@@ -25,14 +26,25 @@ function onebody(h::AbstractMatrix{T}, modes) where {T<:Number}
     allunique(annihilators) || throw(ArgumentError("modes must be distinct after label normalization"))
     creators = [LadderEntry(:cdag, a.site, a.label) for a in annihilators]
     out = OperatorSum{T}()
-    for j in 1:n, i in 1:n
-        iszero(h[i, j]) || _push!(out, h[i, j], (creators[i], annihilators[j]))
+    if h isa SparseMatrixCSC
+        sizehint!(out.terms, nnz(h))
+        rows = rowvals(h)
+        for j in 1:n, k in nzrange(h, j)
+            iszero(values[k]) || _push!(out, values[k], (creators[rows[k]], annihilators[j]))
+        end
+    else
+        sizehint!(out.terms, count(!iszero, h))
+        for j in 1:n, i in 1:n
+            iszero(h[i, j]) || _push!(out, h[i, j], (creators[i], annihilators[j]))
+        end
     end
     return out
 end
 
-function onebody(h::AbstractMatrix{<:Number}, hilbert::Hilbert)
-    modes = [(site, label) for site in values(hilbert.sites)
-             for label in mode_labels_canonical(site)]
-    return onebody(h, modes)
+function _fermion_modes(h::Hilbert)
+    all(s -> s isa FermionSite, values(h)) ||
+        throw(ArgumentError("one-body transformations require fermionic modes"))
+    return [(site, label) for site in values(h) for label in mode_labels_canonical(site)]
 end
+
+onebody(h::AbstractMatrix{<:Number}, hilbert::Hilbert) = onebody(h, _fermion_modes(hilbert))

@@ -1,6 +1,3 @@
-# Helper: extract the type parameter T of an OperatorSum{T}
-eltype_T(::OperatorSum{T}) where {T} = T
-
 @testset "algebra" begin
 
     s = FermionSite{2}(:s)
@@ -49,10 +46,10 @@ eltype_T(::OperatorSum{T}) where {T} = T
 
     @testset "type promotion (Float → Complex)" begin
         H = -1.0 * c(s, 1) * cdag(s, 2)
-        @test eltype_T(H) == Float64
+        @test eltype(H) == Float64
 
         Hc = H + 0.5im * c(s, 1) * cdag(s, 2)
-        @test eltype_T(Hc) == ComplexF64
+        @test eltype(Hc) == ComplexF64
     end
 
     @testset "constant lift: H + scalar" begin
@@ -84,13 +81,10 @@ eltype_T(::OperatorSum{T}) where {T} = T
         op = n(s, 1)
         @test op' == op
 
-        # H = c(s,1) cdag(s,2) → H' should reverse and swap kinds
-        # H = -cdag(s,2) c(s,1) (after canonicalization, with -1 sign)
-        # H' = -c(s,1) cdag(s,2) (reverse + swap), then canonicalize
-        # → -1 * (1 - cdag(s,1) c(s,2)) = -1 + cdag(s,1) c(s,2)?
-        # Adjoint involution: (H')' == H
         H = -1.0 * c(s, 1) * cdag(s, 2)
         @test (H')' == H
+        exact = (2^54 + 1) * one(OperatorSum{Int})
+        @test exact' == exact * one(exact) == exact
 
         # add_hc(H) returns H + H', which must itself be Hermitian
         Hh = add_hc(H)
@@ -102,6 +96,7 @@ eltype_T(::OperatorSum{T}) where {T} = T
         @test length(H) == 2
         Hc = chop(H)
         @test length(Hc) == 1
+        @test_throws ArgumentError chop(NaN * H)
     end
 
     @testset "structural equality" begin

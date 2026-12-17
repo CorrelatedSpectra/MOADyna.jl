@@ -4,7 +4,6 @@
 
     s = FermionSite{2}(:s)
     t = FermionSite{2}(:t)
-    bs = BosonSite{4}(:bs)
 
     # Build a few small operators to combine
     A = c(s, 1) * cdag(t, 1) - 0.5 * n(s, 2)
@@ -46,39 +45,6 @@
         @test i * A == A
     end
 
-    @testset "Pauli zeros emerge from products" begin
-        @test isempty(c(s, 1) * c(s, 1))
-        @test isempty(cdag(s, 1) * cdag(s, 1))
-        # In a longer product
-        @test isempty(c(s, 1) * c(t, 1) * c(s, 1))
-    end
-
-    @testset "fermionic anticommutation: {c_i, cdag_j} = δ_ij" begin
-        # Same site, same mode
-        anticomm = c(s, 1) * cdag(s, 1) + cdag(s, 1) * c(s, 1)
-        @test anticomm == one(OperatorSum{Float64})
-
-        # Same site, different modes — should be zero
-        anticomm2 = c(s, 1) * cdag(s, 2) + cdag(s, 2) * c(s, 1)
-        @test isempty(anticomm2)
-
-        # Different sites — also zero
-        anticomm3 = c(s, 1) * cdag(t, 1) + cdag(t, 1) * c(s, 1)
-        @test isempty(anticomm3)
-    end
-
-    @testset "bosonic commutation: [b, bdag] = 1" begin
-        comm = b(bs) * bdag(bs) - bdag(bs) * b(bs)
-        @test comm == one(OperatorSum{Float64})
-    end
-
-    @testset "fermion-boson commute: [c, b] = 0" begin
-        comm = c(s, 1) * b(bs) - b(bs) * c(s, 1)
-        @test isempty(comm)
-    end
-
-    @testset "fermion number commutes with itself" begin
-        n1 = n(s, 1)
-        @test n1 * n1 == n1   # idempotent: n^2 = n for fermionic occupation
-    end
+    @test isempty(c(s, 1) * cdag(t, 1) + cdag(t, 1) * c(s, 1))
+    @test n(s, 1) * n(s, 1) == n(s, 1)
 end

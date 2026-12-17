@@ -1,18 +1,17 @@
 """
     MOADyna.Algebra
 
-Symbolic operator algebra on second-quantized many-body Hilbert spaces. Generic
-over fermionic, bosonic, and spin local degrees of freedom. No basis enumeration,
-no diagonalization, no domain-specific physics.
-
-This is an internal submodule of `MOADyna`; the names below are re-exported
-from the umbrella package, so users typically write `using MOADyna` instead of
-reaching for `MOADyna.Algebra` directly.
+Symbolic operators, local Hilbert spaces and occupation constraints for
+fermions, bosons and spins. The public names are available through
+`using MOADyna`.
 """
 module Algebra
 
 using DataStructures: OrderedDict
 using HDF5
+import LinearAlgebra
+using LinearAlgebra: I, opnorm, ishermitian, Hermitian
+using SparseArrays: SparseMatrixCSC, nzrange, nonzeros, rowvals, nnz
 
 include("sites.jl")
 include("hilbert.jl")

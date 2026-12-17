@@ -5,8 +5,8 @@
 """
     Hilbert(pairs...)
 
-A Hilbert space description: an ordered collection of named sites. Each entry
-maps a `Symbol` key to an `AbstractSite`.
+An ordered collection of sites. Each key must be a unique `Symbol` matching
+the corresponding site's name.
 
 # Examples
 
@@ -18,20 +18,19 @@ maps a `Symbol` key to an `AbstractSite`.
 struct Hilbert
     sites::OrderedDict{Symbol, AbstractSite}
 
-    function Hilbert(sites::OrderedDict{Symbol, <:AbstractSite})
-        for (k, v) in sites
-            k === name(v) || throw(ArgumentError(
-                "Hilbert: key :$k does not match site name :$(name(v)). " *
-                "Site identity uses the name field for chain ids; " *
-                "key and site name must match to avoid ambiguity."))
+    function Hilbert(itr)
+        sites = OrderedDict{Symbol, AbstractSite}()
+        for (key, site) in itr
+            key === name(site) || throw(ArgumentError("Hilbert key :$key must match site :$(name(site))"))
+            haskey(sites, key) && throw(ArgumentError("duplicate Hilbert site :$key"))
+            sites[key] = site
         end
-        return new(OrderedDict{Symbol, AbstractSite}(sites))
+        return new(sites)
     end
 end
 
 # Construction from pairs / iterables of pairs
-Hilbert(pairs::Pair{Symbol, <:AbstractSite}...) = Hilbert(OrderedDict(pairs))
-Hilbert(itr) = Hilbert(OrderedDict(itr))
+Hilbert(pairs::Pair{Symbol, <:AbstractSite}...) = Hilbert(pairs)
 
 # --- Accessors ---
 
@@ -43,20 +42,8 @@ Base.pairs(h::Hilbert) = pairs(h.sites)
 Base.length(h::Hilbert) = length(h.sites)
 Base.iterate(h::Hilbert, args...) = iterate(h.sites, args...)
 
-sites(h::Hilbert) = collect(values(h.sites))
-
-# --- Composition: ⊗ for disjoint union of Hilberts ---
-
-function ⊗(h₁::Hilbert, h₂::Hilbert)
-    overlap = intersect(keys(h₁.sites), keys(h₂.sites))
-    isempty(overlap) || throw(ArgumentError(
-        "Hilbert ⊗: site name(s) overlap between operands: $overlap"
-    ))
-    merged = OrderedDict{Symbol, AbstractSite}()
-    for (k, v) in h₁.sites; merged[k] = v; end
-    for (k, v) in h₂.sites; merged[k] = v; end
-    return Hilbert(merged)
-end
+"Form the tensor product of two Hilbert spaces with disjoint names, preserving site order."
+⊗(h₁::Hilbert, h₂::Hilbert) = Hilbert(Iterators.flatten((h₁, h₂)))
 
 # --- Display ---
 

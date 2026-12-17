@@ -1,4 +1,5 @@
 using LinearAlgebra
+using SparseArrays
 
 @testset "One-body matrix conversion" begin
     s = FermionSite{3}(:orb)
@@ -7,6 +8,7 @@ using LinearAlgebra
     h = ComplexF64[1 2im 0.3; 0.7 0 -0.2im; 0 0.4 -1]
     op = onebody(h, hilbert)
     @test Matrix(assemble(compile(op, b1), b1)) ≈ h
+    @test onebody(sparse(h), hilbert) == op
     @test onebody(h, [(s, 1), (s, (2,)), (s, 3)]) == op
     @test_throws ArgumentError onebody(ones(2, 2), [(s, 1), (s, (1,))])
     @test_throws DimensionMismatch onebody(h, [(s, 1), (s, 2)])

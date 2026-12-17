@@ -5,6 +5,7 @@
     s3 = FermionSite{2}(:s3)
 
     @testset "construction" begin
+        @test length(Hilbert()) == 0
         h = Hilbert(:s1 => s1, :s2 => s2)
         @test length(h) == 2
         @test h[:s1] === s1
@@ -18,6 +19,7 @@
         # Hilbert key must equal name(site) — chain ids use site identity,
         # so key/name mismatch would create ambiguity.
         @test_throws ArgumentError Hilbert(:wrongname => FermionSite{2}(:s1))
+        @test_throws ArgumentError Hilbert(:s1 => s1, :s1 => s1)
     end
 
     @testset "comprehension construction" begin

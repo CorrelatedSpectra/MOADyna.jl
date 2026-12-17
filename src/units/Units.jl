@@ -1,45 +1,12 @@
 """
     MOADyna.Units
 
-Energy-unit conversions for spectroscopy, with constants used by thermal
-calculations and atomic-length input.
-
-MOADyna's Hamiltonians carry no intrinsic unit — energies are in whatever units the
-caller built `H` in, and the finite-temperature kwarg `temperature` is in those
-same units (`k_B = 1`; see [`xas`](@ref MOADyna.Spectroscopy.xas), [`kubo_response`](@ref MOADyna.Spectroscopy.kubo_response), …). This
-module is a small convenience for users who *do* work in physical units (most
-commonly eV) and want to convert a temperature in Kelvin, a broadening in meV, or
-a RIXS shift in cm⁻¹ into the working unit.
-
-It is deliberately **dependency-free** and minimal: it does not attempt to be a
-general physical-constants database. For arbitrary CODATA constants (masses,
-moments, …), use [`PhysicalConstants.jl`](https://github.com/JuliaPhysics/PhysicalConstants.jl)
-(`using PhysicalConstants.CODATA2018`), which is the idiomatic, `Unitful`-typed
-Julia source.
-
-# Provenance
-
-The conversion factors are **exact by the post-2019 SI redefinition** (the values
-of `h`, `c`, `e`, `k_B` are defined constants, so the energy-unit ratios below are
-exact, not measured):
-
-- `k_B = 1.380649e-23 J/K`  (exact)
-- `h   = 6.62607015e-34 J s` (exact)
-- `c   = 299792458 m/s`      (exact)
-- `e   = 1.602176634e-19 C`  (exact, so 1 eV = 1.602176634e-19 J exactly)
-
-The Rydberg energy `Ry = 13.605693122990(15) eV` and Bohr radius are measured
-values from CODATA 2018.
-
-# Examples
-
-```julia
-using MOADyna.Units
-
-convert_energy(300, :K => :eV)     # ≈ 0.02585  (k_B·300 K, in eV)
-convert_energy(1.0, :eV => :invcm) # ≈ 8065.54  (1 eV in cm⁻¹)
-Units.kB_eV                        # 8.617333262e-5  (Boltzmann constant, eV/K)
-```
+Convert spectroscopic energies and temperatures with [`convert_energy`](@ref).
+MOADyna uses the energy unit of the Hamiltonian and sets `k_B = 1`. For a
+Hamiltonian in eV, `convert_energy(300, :K => :eV)` gives the thermal energy
+at 300 K. The SI defining constants fix the conversions between joules, eV,
+temperature, frequency and wavenumber. The Rydberg energy and Bohr radius
+use the [CODATA 2018 values](https://physics.nist.gov/cuu/Constants/ArchiveASCII/allascii_2018.txt).
 """
 module Units
 
@@ -54,23 +21,22 @@ const _e_SI  = 1.602176634e-19   # C  ⇒ 1 eV in J (exact)
 """
     Units.kB_eV
 
-Boltzmann constant in eV/K, `8.617333262...e-5` (exact: `_kB_SI / _e_SI`). Use it
-to turn a Kelvin temperature into the eV-based `temperature` kwarg, e.g.
-`temperature = Units.kB_eV * 300`.
+Boltzmann constant in eV/K. For example, `Units.kB_eV * 300` gives the
+thermal energy in eV at 300 K.
 """
 const kB_eV = _kB_SI / _e_SI
 
 """
     Units.bohr_angstrom
 
-Bohr radius in Å, `0.529177210903` (CODATA 2018). Use this factor to convert
-atomic-length input to Angstrom.
+Bohr radius in ångströms, `0.529177210903` (CODATA 2018).
 """
 const bohr_angstrom = 0.529177210903
 
 # Each supported energy unit expressed in JOULES (1 unit = value J).
 # Conversion between any two units a, b is x_b = x_a * (J[a] / J[b]).
-const _RY_EV = 13.605693122990  # Rydberg in eV (CODATA 2018; measured, not exact)
+const _RY_EV = 13.605693122994  # Rydberg energy in eV (CODATA 2018)
+const _HA_EV = 2 * _RY_EV
 
 const _UNIT_IN_JOULE = Dict{Symbol,Float64}(
     :J     => 1.0,                       # Joule
@@ -80,7 +46,7 @@ const _UNIT_IN_JOULE = Dict{Symbol,Float64}(
     :invcm => _h_SI * _c_SI * 100.0,     # cm⁻¹  (E = h c · (1/λ), 1 cm⁻¹ = 100 m⁻¹)
     :THz   => _h_SI * 1e12,              # terahertz (E = h ν)
     :Ry    => _RY_EV * _e_SI,            # Rydberg
-    :Ha    => 2 * _RY_EV * _e_SI,        # Hartree (= 2 Ry)
+    :Ha    => _HA_EV * _e_SI,            # Hartree (= 2 Ry)
 )
 
 # Human-readable aliases → canonical symbol.
@@ -100,7 +66,7 @@ const _SUPPORTED = sort!(collect(keys(_UNIT_IN_JOULE)))
 function _factor(u::Symbol)
     c = _canon(u)
     haskey(_UNIT_IN_JOULE, c) || throw(ArgumentError(
-        "convert_energy: unknown energy unit :$u. Supported units (and aliases): " *
+        "convert_energy: unknown energy unit :$u. Supported units: " *
         join(string.(_SUPPORTED), ", ") * "."))
     return _UNIT_IN_JOULE[c]
 end
@@ -109,14 +75,9 @@ end
     convert_energy(x, from => to) -> Float64
     convert_energy(x, from, to)   -> Float64
 
-Convert the energy-like quantity `x` from unit `from` to unit `to`. A Kelvin
-temperature is treated as the energy `k_B·T` (so `:K` participates like any other
-energy unit). Returns a `Float64`.
-
-Supported units (case-sensitive symbols; common aliases accepted):
-`:J`, `:eV`, `:meV`, `:K`, `:invcm` (cm⁻¹), `:THz`, `:Ry` (Rydberg), `:Ha`
-(Hartree). All factors are exact by the post-2019 SI definition except `:Ry`/`:Ha`
-(CODATA-2018 measured).
+Convert `x` from one energy unit to another. A temperature in kelvin
+corresponds to the energy `k_B T`. Supported units include `:J`, `:eV`, `:meV`,
+`:K`, `:invcm` (cm⁻¹), `:THz`, `:Ry` (Rydberg) and `:Ha` (Hartree).
 
 # Examples
 ```julia

@@ -2,122 +2,110 @@
 # rotate — single-particle basis change on many-body operators
 # =====================================================================
 
-using LinearAlgebra: I, opnorm
-
 """
     rotate(op::OperatorSum, h_in::Hilbert, U::AbstractMatrix;
            h_out::Hilbert = h_in, project::Bool = false) -> OperatorSum
 
-Apply a single-particle basis change to a many-body operator. `U` is the
-basis-change matrix in standard physics convention (Sakurai):
+Apply a single-particle basis change to a fermionic operator. In the
+Sakurai convention,
 
     U[j, i] = ⟨e_old_j | e_new_i⟩
 
-Rows index the old basis, columns index the new basis. `U` is `N_old × N_new`.
-Substitution rule applied to `op` (written in the old/input basis):
+Rows index the old basis and columns index the new basis. The corresponding
+ladder substitutions give the one-body transformation `h_new = U' * h_old * U`.
 
     c_old_j   →  Σ_i      U[j, i]  · c_new_i
     c†_old_j  →  Σ_i conj(U[j, i]) · c†_new_i
 
-`h_in` and `h_out` fix the `(site_name, label_tuple) → flat global mode
-index` ordering. Default `h_out = h_in` for the square-`U` case. Arbitrary
-non-orthonormal `U` is rejected.
+`h_in` and `h_out` fix the input and output mode ordering.
 
-# Extended help
-
-**Two regimes via the `project` kwarg**:
-
-- Default `project = false` — basis change. `U` must be square and unitary
-  (`‖U†U − I‖₂ < 1e-10`). Anticommutation preserved; round-trip with `U'`
-  reproduces the input operator.
-
-- `project = true` — projection / downfolding / irrep restriction. `U` must
-  be an isometry (`size(U,1) ≥ size(U,2)` and `‖U†U − I_{N_out}‖₂ < 1e-10`).
-  The result is the effective operator on the projected sub-Hilbert;
-  anticommutation is projected, not preserved, and round-trip is not
-  guaranteed.
+By default `U` must be square and unitary. For projection onto an
+orthonormal subspace, pass `project=true` and a matching `h_out`. The
+columns must satisfy `‖U†U − I‖₂ < max(1e-10, 100eps(T))`, where `T` is
+the real floating-point precision of `U`. Projection can discard modes
+and need not be reversible.
 """
 function rotate(op::OperatorSum, h_in::Hilbert, U::AbstractMatrix;
                 h_out::Hilbert = h_in, project::Bool = false)
-    n_in  = sum(encoding_bits(s) for s in values(h_in.sites);  init = 0)
-    n_out = sum(encoding_bits(s) for s in values(h_out.sites); init = 0)
-    size(U, 1) == n_in || throw(DimensionMismatch(
-        "rotate: U has $(size(U, 1)) rows but expected $n_in " *
-        "(rows index the input/old basis modes)."))
+    modes_in = _fermion_modes(h_in)
+    modes_out = h_out === h_in ? modes_in : _fermion_modes(h_out)
+    n_in, n_out = length(modes_in), length(modes_out)
+    !project && size(U, 1) != size(U, 2) &&
+        throw(ArgumentError("rotate requires square U. Use project=true for projection."))
+    size(U) == (n_in, n_out) || throw(DimensionMismatch(
+        "rotate expected a $n_in × $n_out matrix, got $(size(U))"))
+    n_in >= n_out || throw(ArgumentError("projection requires at least as many input as output modes"))
+    tol = max(1e-10, 100 * eps(real(float(eltype(U)))))
+    # Compute the spectral norm in a dense floating type, including for sparse
+    # rotations and integer permutations.
+    V = convert(Matrix{eltype(U) <: Real ? Float64 : ComplexF64}, U)
+    all(isfinite, V) || throw(ArgumentError("rotate requires finite matrix entries"))
+    residual = opnorm(V' * V - I, 2)
+    residual < tol || throw(ArgumentError(
+        "rotate requires orthonormal columns (‖U†U − I‖₂ = $residual, tolerance $tol)"))
 
-    if !project
-        size(U, 1) == size(U, 2) || throw(ArgumentError(
-            "rotate (basis change) requires square U; got $(size(U, 1))×$(size(U, 2)). " *
-            "Pass project=true for orthonormal projection / downfolding."))
-        size(U, 2) == n_out || throw(DimensionMismatch(
-            "rotate: U has $(size(U, 2)) columns but h_out has $n_out modes."))
-    else
-        size(U, 2) == n_out || throw(DimensionMismatch(
-            "rotate (project=true): U has $(size(U, 2)) columns but h_out has $n_out modes."))
-        n_in >= n_out || throw(ArgumentError(
-            "rotate (project=true) requires N_in ≥ N_out; got $(n_in) < $(n_out)."))
-    end
-
-    residual = opnorm(U' * U - I, 2)
-    residual < 1e-10 || throw(ArgumentError(
-        "rotate: U is not " * (project ? "isometric" : "unitary") *
-        " to 1e-10 (‖U†U − I‖₂ = $residual). Columns of U must be orthonormal. " *
-        (project ? "" : "Pass project=true if you intended an isometric projection.")))
-
-    in_idx    = _rotate_global_index_map(h_in)
-    out_modes = _rotate_global_mode_list(h_out)
-
-    out = zero(OperatorSum{Complex{Float64}})
+    T = promote_type(eltype(op), eltype(U))
+    idx = Dict((site, label) => i for (i, (site, label)) in enumerate(modes_in))
+    H1 = nothing
+    other = OperatorSum{T}()
     for term in op
-        out += _rotate_term(term, U, in_idx, out_modes)
-    end
-    return out
-end
-
-function _rotate_global_index_map(h::Hilbert)
-    map = Dict{Tuple{Symbol, Any}, Int}()
-    g = 0
-    for (key, site) in h.sites
-        for label in mode_labels_canonical(site)
-            g += 1
-            map[(key, label)] = g
-        end
-    end
-    return map
-end
-
-function _rotate_global_mode_list(h::Hilbert)
-    out = Tuple{AbstractSite, Any}[]
-    for site in values(h.sites)
-        for label in mode_labels_canonical(site)
-            push!(out, (site, label))
-        end
-    end
-    return out
-end
-
-function _rotate_term(term::OperatorTerm, U::AbstractMatrix, in_idx, out_modes)
-    accum = term.coefficient * one(OperatorSum{Complex{Float64}})
-    for entry in term.chain
-        if entry.kind === :c || entry.kind === :cdag
-            j = in_idx[(name(entry.site), entry.label)]
-            replacement = zero(OperatorSum{Complex{Float64}})
-            for i in 1:length(out_modes)
-                site_out, label_out = out_modes[i]
-                coeff = entry.kind === :cdag ? conj(U[j, i]) : U[j, i]
-                iszero(coeff) && continue
-                if entry.kind === :cdag
-                    replacement += coeff * cdag(site_out, label_out...)
-                else
-                    replacement += coeff * c(site_out, label_out...)
-                end
-            end
-            accum *= replacement
+        chain = term.chain
+        if length(chain) == 2 && chain[1].kind === :cdag && chain[2].kind === :c
+            # Gather all one-body terms for a single change of basis.
+            H1 === nothing && (H1 = zeros(T, n_in, n_in))
+            a, b = chain
+            H1[idx[(a.site, a.label)], idx[(b.site, b.label)]] += term.coefficient
         else
-            throw(ArgumentError(
-                "rotate currently supports only fermionic c/cdag entries; " *
-                "got kind=$(entry.kind). Bosonic / spin support is a separate task."))
+            _push!(other, term.coefficient, chain)
         end
     end
-    return accum
+    out = if H1 === nothing
+        OperatorSum{T}()
+    else
+        rotated = convert(Matrix{T}, U' * H1 * U)
+        onebody(ishermitian(H1) ? Hermitian(rotated) : rotated, modes_out)
+    end
+    isempty(other) && return out
+    expanded = OperatorSum{T}()
+    for term in other
+        _rotate_term!(expanded, term, U, idx, modes_out)
+    end
+    other == other' || return _add_inplace!(out, expanded)
+
+    # Pair conjugate chains so forward and reverse matrix elements accumulate
+    # contributions in the same order, including after projection.
+    for (chain, term) in expanded.terms
+        haskey(out.terms, chain) && continue
+        sign, reverse = only(canonicalize(_adjoint_chain(chain)))
+        if reverse == chain
+            _push!(out, real(term.coefficient), chain)
+        else
+            _push!(out, term.coefficient, chain)
+            _push!(out, sign * conj(term.coefficient), reverse)
+        end
+    end
+    return out
+end
+
+function _rotate_term!(out::OperatorSum{T}, term, U, idx, modes) where {T}
+    isempty(term.chain) && return _push!(out, term.coefficient, ())
+    choices = map(term.chain) do entry
+        _is_fermionic(entry) || throw(ArgumentError("rotate requires fermionic ladder operators"))
+        row = idx[(entry.site, entry.label)]
+        replacements = Tuple{T,LadderEntry}[]
+        for i in eachindex(modes)
+            u = U[row, i]
+            iszero(u) && continue
+            weight = entry.kind === :cdag ? conj(u) : u
+            push!(replacements, (weight, LadderEntry(entry.kind, modes[i]...)))
+        end
+        replacements
+    end
+    for factors in Iterators.product(choices...)
+        coef = prod(first, factors; init=T(term.coefficient))
+        for (sign, chain) in canonicalize(map(last, factors))
+            _push!(out, sign == 1 ? coef : -coef, chain)
+        end
+    end
+    return out
 end

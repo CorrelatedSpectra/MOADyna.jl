@@ -17,26 +17,18 @@ const Chain = Tuple{Vararg{LadderEntry}}
 """
     OperatorTerm{T<:Number}
 
-A single term in an `OperatorSum`, obtained by iterating the sum (not by
-direct construction). Access its data via the `.coefficient` and `.chain`
-fields:
+Each term in an `OperatorSum` stores a coefficient and an ordered chain.
 
 ```julia
 for term in op
     println(term.coefficient, " × ", term.chain)
 end
 ```
-
-A single term in an `OperatorSum`: a coefficient and a chain.
 """
 struct OperatorTerm{T<:Number}
     coefficient::T
     chain::Chain
 end
-
-coefficient(t::OperatorTerm) = t.coefficient
-chain(t::OperatorTerm) = t.chain
-id(t::OperatorTerm) = t.chain    # the chain itself serves as the dict key
 
 Base.show(io::IO, t::OperatorTerm) = begin
     print(io, t.coefficient)
@@ -52,8 +44,8 @@ end
 """
     OperatorSum{T<:Number}
 
-A sum of `OperatorTerm`s with deduplication by chain id. Lookup is O(1) hash
-in an `OrderedDict`; iteration order is insertion order (deterministic).
+A sum with coefficient type `eltype(op) == T`. Iteration yields `OperatorTerm`s
+in insertion order, with identical chains combined.
 """
 struct OperatorSum{T<:Number}
     terms::OrderedDict{Chain, OperatorTerm{T}}
@@ -96,9 +88,13 @@ Base.zero(::Type{OperatorSum{T}}) where {T<:Number} = OperatorSum{T}()
 
 # --- Iteration / length ---
 
+Base.eltype(::Type{OperatorSum{T}}) where {T} = T
+Base.IteratorEltype(::Type{<:OperatorSum}) = Base.EltypeUnknown()
 Base.length(op::OperatorSum) = length(op.terms)
 Base.isempty(op::OperatorSum) = isempty(op.terms)
 Base.iterate(op::OperatorSum, args...) = iterate(values(op.terms), args...)
+
+LinearAlgebra.dot(a::OperatorSum, b::OperatorSum) = adjoint(a) * b
 
 # --- Display ---
 
