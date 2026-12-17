@@ -92,6 +92,7 @@ using MOADyna
     end
 
     @testset "Gradients" begin
+        include("gradients/fixtures.jl")
         include("gradients/test_affine_model.jl")
         include("gradients/test_matrixfree.jl")
         include("gradients/test_groundstate_grad.jl")
@@ -102,6 +103,7 @@ using MOADyna
         include("gradients/test_clustered_measure.jl")
         include("gradients/test_forward_fidelity.jl")
         include("gradients/test_fit_spectrum.jl")
+        include("gradients/test_plots_ext.jl")
     end
 
     include("test_aqua.jl")

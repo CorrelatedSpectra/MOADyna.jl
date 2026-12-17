@@ -1,50 +1,38 @@
 module MOADynaOptimExt
 
-# Package extension activated automatically when both `MOADyna` and `Optim` are loaded.
-# Provides `MOADyna.Gradients.fit_spectrum`, a deterministic gradient-driven least-squares
-# direct fit of the affine-model parameters `θ` to a target XAS spectrum. The gradient
-# is the analytic step-6 VJP (pullback) — no finite differences, no AD-through-eigensolver.
-# This is a baseline / diagnostic; calibrated inference lives in the sibling package.
-#
-# Loss:     L(θ) = ½ ‖ w ∘ (S(θ) − target) ‖²,   S = spectrum(model, θ) = −Im C/π
-# Gradient: ∂L/∂θ = pullback( w² ∘ (S(θ) − target) )      (the real-cotangent VJP)
-
 using MOADyna
 using Optim
 const G = MOADyna.Gradients
 
 function G.fit_spectrum(model::G.XASGradientModel, target::AbstractArray,
-                        θ0::AbstractVector; optimizer = Optim.LBFGS(),
-                        options::Optim.Options = Optim.Options(),
-                        loss_weights = nothing)
-    S0 = G.spectrum(model, θ0)
-    # The VJP cotangent must be REAL (S = −Im C/π is real); validate the inputs so a
-    # complex target or a bad weight array cannot silently violate that contract.
-    size(target) == size(S0) || throw(DimensionMismatch(
-        "fit_spectrum: target shape $(size(target)) ≠ spectrum shape $(size(S0))."))
-    (eltype(target) <: Real && all(isfinite, target)) || throw(ArgumentError(
-        "fit_spectrum: target must be real and finite (the spectrum S = −Im C/π is real)."))
+                        θ0::AbstractVector; optimizer=Optim.LBFGS(),
+                        options::Optim.Options=Optim.Options(), loss_weights=nothing)
+    shape = (length(model.A), length(model.B), length(model.ω_grid))
+    size(target) == shape || throw(DimensionMismatch("expected target shape $shape"))
+    eltype(target) <: Real && all(isfinite, target) ||
+        throw(ArgumentError("target must be real and finite"))
     if loss_weights !== nothing
-        (size(loss_weights) == size(S0) && eltype(loss_weights) <: Real &&
-         all(isfinite, loss_weights) && all(≥(0), loss_weights)) || throw(ArgumentError(
-            "fit_spectrum: loss_weights must be real, finite, ≥ 0, and the same shape as " *
-            "the spectrum $(size(S0))."))
+        size(loss_weights) == shape && eltype(loss_weights) <: Real &&
+            all(w -> isfinite(w) && w >= 0, loss_weights) ||
+            throw(ArgumentError("loss_weights must be finite, real, nonnegative and have shape $shape"))
     end
-    θ = collect(float.(θ0))            # own a fresh Float vector; never mutate the caller's
-
+    w = loss_weights === nothing ? nothing : Float64.(loss_weights)
     function fg!(_F, grad, θ)
-        S, pull = G.spectrum_with_pullback(model, θ)
-        r = S .- target
-        if grad !== nothing
-            cotangent = loss_weights === nothing ? r : (loss_weights .^ 2) .* r
-            grad .= pull(cotangent)
+        if grad === nothing
+            S = G.spectrum(model, θ)
+        else
+            S, pull = G.spectrum_with_pullback(model, θ)
         end
-        wr = loss_weights === nothing ? r : loss_weights .* r
-        return 0.5 * sum(abs2, wr)
+        residual = S .- target
+        weighted = w === nothing ? residual : w .* residual
+        if grad !== nothing
+            grad .= pull(w === nothing ? residual : w .* weighted)
+        end
+        return 0.5 * sum(abs2, weighted)
     end
 
-    res = Optim.optimize(Optim.only_fg!(fg!), θ, optimizer, options)
-    return (θ = Optim.minimizer(res), loss = Optim.minimum(res), result = res)
+    result = Optim.optimize(Optim.only_fg!(fg!), collect(Float64, θ0), optimizer, options)
+    return (θ=Optim.minimizer(result), loss=Optim.minimum(result), result=result)
 end
 
 end # module MOADynaOptimExt
