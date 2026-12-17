@@ -31,6 +31,28 @@ using LinearAlgebra
     @test_throws DimensionMismatch cluster_sites(A, zeros(3, 2); centres=[1], radius=1)
 end
 
+@testset "Periodic images of orbitals on a skew lattice" begin
+    orbitals = MOADyna.TightBinding.cluster_orbitals
+    A = [1.0 10.0; 0.0 0.4]
+    positions = [0.0 0.25; 0.0 0.0]
+    # The second centre lies at (4.9, 0.196) Å. Rounding its fractional
+    # coordinates (0, 0.49) misses the nearest image five cells away.
+    centres = [0.25 0.0 1.0; 0.0 0.49 0.0]
+    h = Dict((0, 0) => zeros(3, 3))
+    model = TightBindingModel(h; lattice=A, centres, metadata=Dict(:atoms => (; positions)))
+    sites = [((2, 1), 1), ((0, 0), 2)]
+    atoms = [2, 1, 1]
+    selection = [((-3, 1), 2), ((1, 1), 3), ((0, 0), 1)]
+    @test orbitals(model, sites, atoms; positions) == selection
+    @test finite_cluster(model, sites, atoms).orbitals == selection
+    bare = TightBindingModel(h; lattice=A, centres)
+    @test_throws ArgumentError orbitals(bare, sites, atoms)
+    @test_throws ArgumentError orbitals(TightBindingModel(h; lattice=A), sites, atoms; positions)
+    @test_throws ArgumentError orbitals(model, sites, [2, 1, 3])
+    tied = TightBindingModel(Dict((0,) => ones(1, 1)); lattice=ones(1, 1), centres=fill(0.5, 1, 1))
+    @test_throws ArgumentError orbitals(tied, [((0,), 1)], [1]; positions=zeros(1, 1), atol=0)
+end
+
 @testset "Clusters and supercells" begin
     hoppings = Dict((0, 0) => fill(0.2, 1, 1), (1, 0) => fill(0.3im, 1, 1),
                     (-1, 0) => fill(-0.3im, 1, 1), (0, 1) => fill(-0.4, 1, 1),
@@ -88,6 +110,14 @@ end
     @test result.tail == 3:4
     @test result.coupling_residual < 1e-12
     @test result.tail_coupling > 0.1
+    chain = ligand_basis(h, [1]; depth=2)
+    @test chain.blocks == [2:2, 3:3] && chain.tail == 4:4
+    @test chain.U[:, 1:2] == result.U[:, 1:2]
+    @test chain.U' * chain.U ≈ I
+    @test chain.hamiltonian ≈ chain.U' * h * chain.U
+    @test norm(chain.hamiltonian[chain.tail, 1:2]) < 1e-12
+    @test_throws ArgumentError ligand_basis(h, [1]; depth=0)
+    @test ligand_basis(h + 1000I, [1]; depth=2, rtol=0.01).blocks == chain.blocks
     zero_coupling = ligand_basis(Matrix(Diagonal([1.0, 2.0, 3.0])), [1])
     @test isempty(zero_coupling.direct)
     @test eigvals(Hermitian(zero_coupling.hamiltonian)) ≈ [1.0, 2.0, 3.0]
@@ -98,6 +128,7 @@ end
     q = aligned.U[3:5, aligned.direct]
     @test q' * C ≈ C' * q
     @test minimum(eigvals(Hermitian(q' * C))) > 0
+    @test ligand_basis(h2, 1:2; depth=3).blocks == [aligned.direct]
     W = ComplexF64[1 im; im 1] / sqrt(2)
     changed = [Matrix{ComplexF64}(I, 2, 2) W'*C'; C*W Matrix{ComplexF64}(I, 3, 3)]
     transformed = ligand_basis(changed, 1:2)

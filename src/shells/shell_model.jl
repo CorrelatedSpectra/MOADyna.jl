@@ -44,7 +44,7 @@ function ShellModel(tags::AbstractVector{Symbol})
     for tag in tags
         parsed = _parse_shell_tag(tag)
         nmodes = 2 * (2 * parsed.ell + 1)
-        site = _make_fermion_site(tag, nmodes)
+        site = FermionSite{nmodes}(tag)
         sites[tag] = site
         ells[tag] = parsed.ell
         ranges[tag] = (cumulative + 1):(cumulative + nmodes)
@@ -61,26 +61,6 @@ ShellModel(tags::Tuple{Vararg{Symbol}}) = ShellModel(collect(tags))
 
 # Convenience: accept varargs
 ShellModel(tags::Symbol...) = ShellModel(collect(tags))
-
-# Type-stable inner helper: produce a FermionSite{N} with the right N.
-# Pre-instantiate for the common ℓ values (s/p/d/f/g/h).
-_make_fermion_site(tag::Symbol, nmodes::Int) =
-    _fermion_site_dispatch(Val(nmodes), tag)
-
-_fermion_site_dispatch(::Val{2},  tag::Symbol) = FermionSite{2}(tag)   # s, ℓ=0
-_fermion_site_dispatch(::Val{6},  tag::Symbol) = FermionSite{6}(tag)   # p, ℓ=1
-_fermion_site_dispatch(::Val{10}, tag::Symbol) = FermionSite{10}(tag)  # d, ℓ=2
-_fermion_site_dispatch(::Val{14}, tag::Symbol) = FermionSite{14}(tag)  # f, ℓ=3
-_fermion_site_dispatch(::Val{18}, tag::Symbol) = FermionSite{18}(tag)  # g, ℓ=4
-_fermion_site_dispatch(::Val{22}, tag::Symbol) = FermionSite{22}(tag)  # h, ℓ=5
-
-# Catch-all fallback. The parser only accepts s/p/d/f/g/h orbitals so this
-# branch is unreachable from normal user input — but if a future change
-# extends `_parse_shell_tag` without also extending the dispatch table,
-# we want a clear error rather than a confusing MethodError.
-_fermion_site_dispatch(::Val{N}, tag::Symbol) where {N} =
-    error("ShellModel: no FermionSite defined for $N modes (tag :$tag). " *
-          "Supported shells are s/p/d/f/g/h (ℓ = 0..5).")
 
 # --- Accessors ---
 

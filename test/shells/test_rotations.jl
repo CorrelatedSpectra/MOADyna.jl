@@ -4,11 +4,6 @@ using MOADyna.Algebra: FermionSite, Hilbert, c, cdag, n, rotate, OperatorSum
 using MOADyna.Shells: ShellModel, to_real, to_jlmj, ell_of, site_of
 using LinearAlgebra: I as LinAlgI, Diagonal, diag
 
-# A handful of fixed real-K transforms are tested at the matrix level
-# (unitarity, hand-checked entries, deferred-shell error path) and one
-# many-body round-trip via `rotate` exercises the spin-fast layout
-# (kron(U_orb, I_2)) against the live operator engine.
-
 @testset "to_real — s shell is identity (spin block only)" begin
     m = ShellModel([:H_1s])
     U = to_real(m, :H_1s)
@@ -88,16 +83,8 @@ end
     @test rotate(N_total, h, U) ≈ N_total atol = 1e-12
 end
 
-@testset "to_real — f shell deferred" begin
-    m = ShellModel([:Ce_4f])
-    err = try
-        to_real(m, :Ce_4f)
-        nothing
-    catch e
-        e
-    end
-    @test err isa ArgumentError
-    @test occursin("f-shell", err.msg)
+@testset "Unsupported real harmonics" begin
+    @test_throws "f-shell" to_real(ShellModel(:Ce_4f), :Ce_4f)
 end
 
 @testset "to_jlmj — s shell trivial (j = 1/2 only)" begin
@@ -108,14 +95,13 @@ end
 end
 
 @testset "to_jlmj — unitarity for p and d shells" begin
-    for tag in (:Ni_2p, :Ni_3d)
+    @test all((:Ni_2p, :Ni_3d)) do tag
         m = ShellModel([tag])
         U = to_jlmj(m, tag)
         ell = ell_of(m, tag)
         n_dim = 2 * (2 * ell + 1)
-        @test size(U) == (n_dim, n_dim)
-        @test maximum(abs, U' * U - LinAlgI) < 1e-13
-        @test maximum(abs, U * U' - LinAlgI) < 1e-13
+        size(U) == (n_dim, n_dim) && maximum(abs, U' * U - LinAlgI) < 1e-13 &&
+            maximum(abs, U * U' - LinAlgI) < 1e-13
     end
 end
 
@@ -156,40 +142,44 @@ end
     @test U[4, 5] ≈ sqrt(2 / 3) atol = 1e-13
 end
 
-@testset "to_jlmj — diagonalizes l·s for the p shell (inline 6×6)" begin
-    # Build l·s on the 1-particle p basis directly (no LS operator
-    # needed — Task 8 not yet shipped). Old basis order (rows/cols):
-    #   1: (m_ℓ=-1, ↓), 2: (m_ℓ=-1, ↑),
-    #   3: (m_ℓ= 0, ↓), 4: (m_ℓ= 0, ↑),
-    #   5: (m_ℓ=+1, ↓), 6: (m_ℓ=+1, ↑).
-    # l·s = l_z s_z + (1/2)(l_+ s_- + l_- s_+).
-    LS = zeros(ComplexF64, 6, 6)
-    # l_z s_z diagonal: m_ℓ * σ.
-    for (i, (m_l, σ)) in enumerate([(-1, -0.5), (-1, 0.5), (0, -0.5),
-                                    (0, 0.5), (1, -0.5), (1, 0.5)])
-        LS[i, i] = m_l * σ
+@testset "Spin-orbit eigenvalues in the coupled basis" begin
+    @test all((:Ni_2p, :Ni_3d)) do shell
+        m = ShellModel(shell)
+        ℓ = ell_of(m, shell)
+        U = to_jlmj(m, shell)
+        H = assemble(LS(m, shell), basis(m, total(m) == 1))
+        E = vcat(fill(-(ℓ+1)/2, 2ℓ), fill(ℓ/2, 2ℓ+2))
+        maximum(abs, U' * H * U - Diagonal(E)) < 1e-12
     end
-    # (1/2) l_+ s_- : connects (m_ℓ, ↑) → (m_ℓ+1, ↓), coeff
-    # (1/2) sqrt(ℓ(ℓ+1) - m_ℓ(m_ℓ+1)) with ℓ = 1.
-    # m_ℓ = -1 (state 2, ↑) → m_ℓ = 0 (state 3, ↓): (1/2)·sqrt(2) = 1/√2.
-    LS[3, 2] += 0.5 * sqrt(2)
-    # m_ℓ = 0 (state 4, ↑) → m_ℓ = +1 (state 5, ↓): (1/2)·sqrt(2) = 1/√2.
-    LS[5, 4] += 0.5 * sqrt(2)
-    # Hermitian conjugate (l_- s_+ is the adjoint):
-    LS[2, 3] += 0.5 * sqrt(2)
-    LS[4, 5] += 0.5 * sqrt(2)
-
-    m = ShellModel([:Ni_2p])
-    U = to_jlmj(m, :Ni_2p)
-    LS_j = U' * LS * U
-    # Should be diagonal with eigenvalues j=1/2 → -1 (×2), j=3/2 → +1/2 (×4).
-    @test maximum(abs, LS_j - Diagonal(diag(LS_j))) < 1e-12
-    expected = sort([-1.0, -1.0, 0.5, 0.5, 0.5, 0.5])
-    @test maximum(abs, sort(real.(diag(LS_j))) - expected) < 1e-12
 end
 
-# LS one-body cross-check (using MOADyna's `LS(m, shell)`) deferred until
-# Plan 2 Task 8 ships. When ready, U' * LS_M * U should be diagonal with
-# eigenvalues {-1, -1, 1/2, 1/2, 1/2, 1/2} on the 1-particle 2p basis,
-# and {-3/2, -3/2, -3/2, -3/2, 1, 1, 1, 1, 1, 1} on the 1-particle 2d
-# basis (in units where ζ = 1).
+@testset "Real harmonics and shell one-body matrices" begin
+    m = ShellModel(:O_2p, :Ni_3d)
+    p, d = m.shells
+    Up, Ud = to_real(m, p), to_real(m, d)
+    U = to_real(m, (p, d); order=:wannier90)
+    @test U' * U ≈ LinAlgI
+    @test U[1:6, 1:6] == Up[:, [3,4,5,6,1,2]] == to_real(m, p; order=(:pz, :x, :py))
+    @test U[7:end, 7:end] == Ud[:, [5,6,7,8,3,4,9,10,1,2]]
+    @test to_real(m, [d]; order=(:xy, :dxz, :yz, :dx2y2, :dz2)) == Ud[:, [1,2,7,8,3,4,9,10,5,6]]
+    @test_throws ArgumentError to_real(m, p; order=(:px, :x, :y))
+    @test_throws ArgumentError to_real(m, d; order=(:xy, :yz, :z2, :xz, :x))
+
+    h = Matrix(Diagonal(collect(1.0:8.0)))
+    h[1,4] = h[4,1] = -0.4
+    lifted = MOADyna.Shells.lift_spin(h)
+    @test lifted == kron(h, [1 0; 0 1])
+    spherical = U * lifted * U'
+    spherical[1,2] += eps()
+    H = onebody(spherical, m; hermitian=true)
+    @test H == H'
+    @test onebody(spherical, m) != H
+    b = basis(m, total(m) == 1)
+    @test U' * assemble(H, b) * U ≈ lifted
+    @test onebody(lifted[1:6,1:6], m, (p,)) == onebody(lifted[1:6,1:6], Hilbert(p => site_of(m, p)))
+    spherical[1,2] += 0.1
+    @test_throws ArgumentError onebody(spherical, m; hermitian=true)
+    big = Int8[100 0; 0 100]
+    s = ShellModel(:H_1s)
+    @test onebody(big, s; hermitian=true) == onebody(big, s.hilbert)
+end

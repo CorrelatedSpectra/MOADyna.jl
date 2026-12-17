@@ -28,37 +28,26 @@
 
 using WignerSymbols: wigner3j
 
-"""
-    _slater_ranks(x, sym::Symbol) -> Tuple
-
-Normalise a Slater-integral keyword to a plain rank-ordered `Tuple`.
-
-`F` and `G` are rank-*positional*: entry `i` is the i-th higher-rank integral in
-ascending `k`. A `NamedTuple` is accepted because that is what
-[`atomic_parameters`](@ref) returns, but its fields must be named
-`F2`, `F4`, ... / `G1`, `G3`, ... in strictly ascending rank.
-Field order in a `NamedTuple` is whatever the author wrote, so validating it is
-what stops a mis-ordered `(F4 = ..., F2 = ...)` from being silently mapped onto
-the wrong ranks and producing a wrong Hamiltonian with no error.
-"""
-_slater_ranks(x::Tuple, ::Symbol) = x
-
-function _slater_ranks(x::NamedTuple, sym::Symbol)
-    isempty(x) && return ()
-    pat = Regex("^" * String(sym) * raw"(\d+)$")
-    ranks = map(keys(x)) do k
-        mt = match(pat, String(k))
-        mt === nothing && throw(ArgumentError(
-            "coulomb: when `$sym` is given as a NamedTuple its fields must be " *
-            "named $(sym)<rank> (e.g. $(sym)2, $(sym)4); got :$k. " *
-            "Pass a plain Tuple to supply ranks positionally."))
-        parse(Int, mt.captures[1])
+# Positional tuples start at the lowest allowed rank. Named fields may skip ranks.
+function _slater_ranks(x, sym, ranks)
+    all(v -> v isa Real && isfinite(v), x) ||
+        throw(ArgumentError("coulomb: $sym integrals must be finite real numbers"))
+    if x isa Tuple
+        length(x) <= length(ranks) || throw(ArgumentError(
+            "coulomb: expected at most $(length(ranks)) $sym integrals for ranks $ranks"))
+        return x
     end
-    all(ranks[i] < ranks[i + 1] for i in 1:(length(ranks) - 1)) || throw(ArgumentError(
-        "coulomb: `$sym` NamedTuple fields must be in strictly ascending rank; " *
-        "got $(keys(x)). `$sym` is rank-positional, so an out-of-order " *
-        "NamedTuple would assign the integrals to the wrong ranks."))
-    return values(x)
+    names = Tuple(Symbol(sym, k) for k in ranks)
+    previous = 0
+    for name in keys(x)
+        index = findfirst(==(name), names)
+        isnothing(index) && throw(ArgumentError(
+            "coulomb: invalid $sym integral $name, allowed fields are $names"))
+        index > previous || throw(ArgumentError(
+            "coulomb: $sym fields must be in strictly ascending rank"))
+        previous = index
+    end
+    return map(name -> get(x, name, 0.0), names)
 end
 
 """
@@ -88,6 +77,7 @@ with c^k(l1, m1; l2, m2) = (−1)^m1 · sqrt((2l1+1)(2l2+1))
 - `U` — spherical centroid (eV).
 - `F` — `(F^2, F^4, ...)` higher-rank Slater integrals (eV), as a plain
   `Tuple` or as a rank-ordered `NamedTuple` such as `atomic_parameters(...).Fdd`.
+  Omitted ranks are zero. For a d shell, `(F4=6.87,)` is equivalent to `(0.0, 6.87)`.
 
 # Example
 ```julia
@@ -96,9 +86,10 @@ H = coulomb(m, :Ni_3d; U = 7.3, F = (11.14, 6.87))
 ```
 """
 function coulomb(m::ShellModel, shell::Symbol; U, F::Union{Tuple,NamedTuple})
-    F = _slater_ranks(F, :F)
+    U isa Real && isfinite(U) || throw(ArgumentError("coulomb: U must be a finite real number"))
     site = site_of(m, shell)
     ell  = ell_of(m, shell)
+    F = _slater_ranks(F, :F, 2:2:2ell)
     F0   = _compute_F0_intra(ell, U, F)
     F_full = (F0, F...)   # (F^0, F^2, F^4, ...)
 
@@ -108,11 +99,9 @@ function coulomb(m::ShellModel, shell::Symbol; U, F::Union{Tuple,NamedTuple})
         k   = 2 * (k_idx - 1)   # 0, 2, 4, ...
         F_k = F_full[k_idx]
         iszero(F_k) && continue
-        # k must satisfy triangle inequality with l, l: 0 ≤ k ≤ 2ℓ.
-        k > 2 * ell && continue
         threej_diag = Float64(wigner3j(Float64, ell, k, ell, 0, 0, 0))
         iszero(threej_diag) && continue
-        pre_kk = (2 * ell + 1) * threej_diag    # (-1)^? handled in c^k
+        pre_kk = (2 * ell + 1) * threej_diag
         for m1 in -ell:ell, m2 in -ell:ell
             # m1 + m2 = m3 + m4 ⇒ m4 = m1 + m2 - m3; m3 ∈ [-ell, ell] AND m4 ∈ [-ell, ell]
             m3_lo = max(-ell, m1 + m2 - ell)
@@ -213,7 +202,8 @@ with k = |ℓ_A − ℓ_B|, |ℓ_A − ℓ_B| + 2, ..., ℓ_A + ℓ_B.
   `atomic_parameters(...).Fpd` is also accepted.
 - `G` — exchange Slater integrals
   `(G^{|ℓ_A−ℓ_B|}, G^{|ℓ_A−ℓ_B|+2}, ...)` in eV. Length up to
-  `(ℓ_A + ℓ_B − |ℓ_A − ℓ_B|)/2 + 1`. Same `Tuple` / `NamedTuple` rule as `F`.
+  `(ℓ_A + ℓ_B − |ℓ_A − ℓ_B|)/2 + 1`. Equal-ℓ shells start at `G0`.
+  Named fields must be in ascending rank, with omitted ranks treated as zero.
 
 # Example: NiO 2p–3d core–valence Coulomb
 ```julia
@@ -223,24 +213,23 @@ H = coulomb(m, :Ni_2p, :Ni_3d; U = 8.5, F = (6.67,), G = (4.92, 2.80))
 """
 function coulomb(m::ShellModel, shellA::Symbol, shellB::Symbol;
                  U, F::Union{Tuple,NamedTuple} = (), G::Union{Tuple,NamedTuple} = ())
-    F = _slater_ranks(F, :F)
-    G = _slater_ranks(G, :G)
+    U isa Real && isfinite(U) || throw(ArgumentError("coulomb: U must be a finite real number"))
     shellA == shellB && throw(ArgumentError(
         "coulomb two-shell: shellA and shellB must be distinct; got " *
         "$shellA == $shellB. Use the single-shell `coulomb(m, :s; U, F)`."))
     siteA = site_of(m, shellA); ellA = ell_of(m, shellA)
     siteB = site_of(m, shellB); ellB = ell_of(m, shellB)
 
+    F = _slater_ranks(F, :F, 2:2:(2 * min(ellA, ellB)))
+    G = _slater_ranks(G, :G, abs(ellA - ellB):2:(ellA + ellB))
     F0 = _compute_F0_inter(ellA, ellB, U, F, G)
     F_full = (F0, F...)   # (F^0, F^2, ..., user-supplied tail)
 
     out = OperatorSum{ComplexF64}()
 
     # --- Direct: k = 0, 2, ..., 2 min(ellA, ellB) ---
-    k_direct_max = 2 * min(ellA, ellB)
     for k_idx in eachindex(F_full)
         k   = 2 * (k_idx - 1)
-        k > k_direct_max && continue
         F_k = F_full[k_idx]
         iszero(F_k) && continue
         threej_diag_A = Float64(wigner3j(Float64, ellA, k, ellA, 0, 0, 0))
@@ -285,10 +274,8 @@ function coulomb(m::ShellModel, shellA::Symbol, shellB::Symbol;
 
     # --- Exchange: k = |ellA − ellB|, |ellA − ellB|+2, ..., ellA + ellB ---
     k_exch_min = abs(ellA - ellB)
-    k_exch_max = ellA + ellB
     for (k_idx, G_k) in enumerate(G)
         k = k_exch_min + 2 * (k_idx - 1)
-        k > k_exch_max && continue
         iszero(G_k) && continue
         threej_diag_AB = Float64(wigner3j(Float64, ellA, k, ellB, 0, 0, 0))
         iszero(threej_diag_AB) && continue

@@ -1,64 +1,74 @@
-# src/shells/rotations.jl
-#
-# Basis-change matrices for one shell of a `ShellModel`. Provides:
-#   * `to_real(m, shell)` — (ℓm) → real cubic harmonic transform for
-#     ℓ ∈ {0, 1, 2}. ℓ = 3 (f-shell) is deferred.
-#   * `to_jlmj(m, shell)` — (ℓm, σ) → (j, m_j) j-coupled basis transform
-#     via Clebsch-Gordan coefficients.
-#
-# Convention recap (matches `MOADyna.Algebra.rotate`'s Sakurai convention):
-#   columns of the returned `U` = new basis vectors expressed in the
-#   old basis. Equivalently, `U[j, i]` = ⟨e_old_j | e_new_i⟩.
-#
-# Ordering (locked):
-#   * Orbital: m-ordered (Questaal) — both old (ℓm) and new (real K) axes
-#     run m = -ℓ, …, +ℓ. Real-K names per shell:
-#       p: (p_y, p_z, p_x)
-#       d: (d_xy, d_yz, d_{3z²-r²}, d_xz, d_{x²-y²})
-#   * Spin layout: m-major + dn-then-up (spin FAST). For `to_real`, the
-#     full per-shell 2(2ℓ+1) × 2(2ℓ+1) matrix is `kron(U_orbital, I_2)`.
-#
-# Phase convention: Condon-Shortley standard tesseral (real harmonics) /
-# Condon-Shortley Clebsch-Gordan (j-coupling).
-
 using WignerSymbols: clebschgordan
 
 """
-    to_real(m::ShellModel, shell::Symbol) -> Matrix{ComplexF64}
+    lift_spin(h::AbstractMatrix)
 
-Build the (ℓm) → real-cubic-harmonic basis-change matrix for one shell of
-the model. Shape is `2(2ℓ+1) × 2(2ℓ+1)`; columns are the new real-K basis
-vectors expressed in the old (ℓm) basis (Sakurai convention, matching
-`MOADyna.Algebra.rotate`).
-
-Real-K column ordering (m-ordered, Questaal):
-  * ℓ=0 (s): trivial 2×2 identity (spin block only).
-  * ℓ=1 (p): `(p_y, p_z, p_x)` indexed by m_K = -1, 0, +1.
-  * ℓ=2 (d): `(d_xy, d_yz, d_{3z²-r²}, d_xz, d_{x²-y²})` indexed by
-    m_K = -2, -1, 0, +1, +2.
-
-Spin layout: m-major + dn-then-up (spin FAST), so the full matrix factors
-as `kron(U_orbital, I_2)`.
-
-Phase convention: Condon-Shortley standard tesseral combinations.
-
-Throws `ArgumentError` for the unsupported ℓ ≥ 3 shells.
+Copy a spin-independent orbital matrix into both spin channels as
+`kron(h, I(2))`. The two modes of each orbital are ordered down, up.
 """
-function to_real(m::ShellModel, shell::Symbol)
+lift_spin(h::AbstractMatrix) = kron(h, I(2))
+
+"""
+    to_real(m::ShellModel, shell::Symbol; order=nothing)
+    to_real(m::ShellModel, shells; order=nothing)
+
+Return the unitary whose columns are real cubic harmonics expressed in
+the spherical basis, with Condon–Shortley phases and spin varying fastest.
+A tuple or vector of shell names gives a block-diagonal matrix in that order.
+Only s, p and d shells are supported.
+
+The default Questaal order is `(:y, :z, :x)` for p and
+`(:xy, :yz, :z2, :xz, :x2y2)` for d. Use `order=:wannier90` for
+`(:z, :x, :y)` and `(:z2, :xz, :yz, :x2y2, :xy)`, respectively.
+An explicit tuple or vector of orbital names applies to every selected
+shell. Names may include the shell letter, e.g. `:px` or `:dz2`.
+
+For a spin-independent matrix `h` in the specified real order, the
+spherical matrix is `U * lift_spin(h) * U'`, where `U = to_real(m, shells; order)`.
+"""
+function to_real(m::ShellModel, shell::Symbol; order=nothing)
     ell = ell_of(m, shell)
     if ell == 0
-        return ComplexF64[1 0; 0 1]
+        U = ones(ComplexF64, 1, 1)
+        names = (:s,)
     elseif ell == 1
-        U_orb = _to_real_p()
+        U = _to_real_p()
+        names = (:y, :z, :x)
     elseif ell == 2
-        U_orb = _to_real_d()
-    elseif ell == 3
-        throw(ArgumentError(
-            "to_real for f-shell (ℓ=3) deferred to a future task"))
+        U = _to_real_d()
+        names = (:xy, :yz, :z2, :xz, :x2y2)
     else
-        throw(ArgumentError("to_real: unsupported ℓ = $ell"))
+        throw(ArgumentError("to_real: unsupported $(_ORBITAL_CHARS[ell+1])-shell (ℓ=$ell)"))
     end
-    return kron(U_orb, ComplexF64[1 0; 0 1])
+    order === nothing && return lift_spin(U)
+    if order === :wannier90
+        order = ((:s,), (:z, :x, :y), (:z2, :xz, :yz, :x2y2, :xy))[ell+1]
+    end
+    order isa Union{Tuple,AbstractVector} && length(order) == length(names) ||
+        throw(ArgumentError("supply a permutation of $names or :wannier90"))
+    prefix = _ORBITAL_CHARS[ell+1]
+    cols = Int[]
+    for label in order
+        i = findfirst(name -> label === name || (ell > 0 && label === Symbol(prefix, name)), names)
+        isnothing(i) && throw(ArgumentError("invalid orbital $label for shell $shell"))
+        push!(cols, i)
+    end
+    allunique(cols) || throw(ArgumentError("orbital names must be distinct"))
+    return lift_spin(U[:, cols])
+end
+
+function to_real(m::ShellModel, shells::Union{Tuple,AbstractVector}; order=nothing)
+    allunique(shells) || throw(ArgumentError("shells must be distinct"))
+    dim = sum(s -> length(range_of(m, s)), shells; init=0)
+    U = zeros(ComplexF64, dim, dim)
+    offset = 0
+    for shell in shells
+        block = to_real(m, shell; order)
+        rows = offset+1:offset+size(block, 1)
+        U[rows, rows] = block
+        offset = last(rows)
+    end
+    return U
 end
 
 # --- helpers: hand-written orbital blocks, Condon-Shortley standard tesseral ---

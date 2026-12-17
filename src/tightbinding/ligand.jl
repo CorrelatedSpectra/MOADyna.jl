@@ -1,5 +1,5 @@
 """
-    ligand_basis(h, correlated; atol=0.0, rtol=nothing)
+    ligand_basis(h, correlated; depth=1, atol=0.0, rtol=nothing)
     ligand_basis(cluster::FiniteCluster, correlated; kwargs...)
 
 Rotate the ligand orbitals so their first block spans the direct coupling to the
@@ -16,12 +16,22 @@ Singular values above `max(atol, rtol*smax)` define the direct block. The defaul
 For full column rank, its columns follow the correlated orbital order through
 the polar factor of the coupling matrix: the direct coupling is then Hermitian
 positive definite. Otherwise, the direct block uses the nonzero left singular
-vectors. The tail has an arbitrary orthonormal basis.
-`coupling_residual` measures direct correlated-to-tail coupling; `tail_coupling`
-measures the coupling between the direct ligand block and its tail. Discarding
-the tail is a further approximation when either is nonzero.
+vectors.
+
+With `depth > 1`, repeat the reduction in the remaining tail, coupling each
+new ligand block to its predecessor. The additional field `blocks` lists
+the nonempty ligand ranges, starting with `direct`. Iteration stops when the
+tail is exhausted or the next coupling vanishes within tolerance. By default,
+subsequent steps also suppress roundoff on the scale of the ligand Hamiltonian.
+An explicit `rtol` is relative to the largest singular value at each step.
+
+`coupling_residual` is the norm of the correlated-to-tail coupling and
+`tail_coupling` is the norm of the last ligand block's coupling to the
+remaining tail. No orbitals are discarded.
 """
-function ligand_basis(h::AbstractMatrix{<:Number}, correlated; atol::Real=0.0, rtol=nothing)
+function ligand_basis(h::AbstractMatrix{<:Number}, correlated;
+                      depth::Integer=1, atol::Real=0.0, rtol=nothing)
+    depth >= 1 || throw(ArgumentError("depth must be at least one"))
     n = size(h, 1)
     size(h, 2) == n || throw(DimensionMismatch("the one-electron Hamiltonian must be square"))
     all(isfinite, h) || throw(ArgumentError("Hamiltonian entries must be finite"))
@@ -41,23 +51,46 @@ function ligand_basis(h::AbstractMatrix{<:Number}, correlated; atol::Real=0.0, r
     for (new, old) in enumerate(indices)
         U[old, new] = 1
     end
-    rank = 0
+    width = 0
     if nl > 0
-        coupling = Matrix{T}(h[environment, indices])
-        factor = svd(coupling; full=true)
-        threshold = max(atol, relative * maximum(factor.S; init=0.0))
-        rank = count(>(threshold), factor.S)
-        U[environment, nd+1:n] = factor.U
-        if rank == nd
-            U[environment, nd+1:nd+rank] = factor.U[:, 1:rank] * factor.Vt
+        Q, width = _ligand_rotation(Matrix{T}(h[environment, indices]), atol, relative)
+        U[environment, nd+1:n] = Q
+    end
+    direct = nd+1:nd+width
+    tail = nd+width+1:n
+    current = direct
+    if depth > 1
+        blocks = isempty(direct) ? UnitRange{Int}[] : [direct]
+        threshold = rtol === nothing ?
+            max(atol, relative * opnorm(view(h, environment, environment), Inf)) : atol
+        for _ in 2:depth
+            (isempty(current) || isempty(tail)) && break
+            V = view(U, :, tail)
+            coupling = V' * (h * view(U, :, current))
+            Q, width = _ligand_rotation(coupling, threshold, relative)
+            width == 0 && break
+            U[:, tail] = V * Q
+            current = first(tail):first(tail)+width-1
+            push!(blocks, current)
+            tail = last(current)+1:n
         end
     end
     transformed = U' * h * U
-    direct = nd+1:nd+rank
-    tail = nd+rank+1:n
-    return (; hamiltonian=transformed, U, correlated=1:nd, direct, tail,
-            coupling_residual=norm(transformed[tail, 1:nd]),
-            tail_coupling=norm(transformed[tail, direct]))
+    result = (; hamiltonian=transformed, U, correlated=1:nd, direct, tail,
+              coupling_residual=norm(transformed[tail, 1:nd]),
+              tail_coupling=norm(transformed[tail, current]))
+    return depth == 1 ? result : (; result..., blocks)
+end
+
+# The polar factor fixes the order of equally many source and target channels.
+function _ligand_rotation(coupling, atol, rtol)
+    factor = svd(coupling; full=true)
+    width = count(>(max(atol, rtol * first(factor.S))), factor.S)
+    Q = factor.U
+    if width == size(coupling, 2)
+        Q[:, 1:width] = Q[:, 1:width] * factor.Vt
+    end
+    return Q, width
 end
 
 ligand_basis(cluster::FiniteCluster, correlated; kwargs...) =

@@ -21,12 +21,15 @@ using LinearAlgebra
     dest = fill(ComplexF64(NaN), 2, 2)
     @test bloch_hamiltonian!(dest, model, k) === dest
     @test dest ≈ expected
+    @test (@allocated bloch_hamiltonian!(dest, model, k)) == 0
 
     kcart = 2π * (lattice' \ k)
     @test bloch_hamiltonian(model, kcart; coordinates=:cartesian) ≈ expected
     D = Diagonal(cispi.(2 .* (centres' * k)))
-    @test bloch_hamiltonian(model, k; gauge=:orbital) ≈ D' * expected * D
-    @test eigvals(Hermitian(D' * expected * D)) ≈ eigvals(Hermitian(expected))
+    orbital = bloch_hamiltonian(model, k; gauge=:orbital)
+    @test orbital ≈ D' * expected * D
+    @test diag(orbital) == diag(dest)
+    @test eigvals(Hermitian(orbital)) ≈ eigvals(Hermitian(expected))
 
     plain = TightBindingModel(hoppings)
     @test bloch_hamiltonian(plain, k) ≈ expected

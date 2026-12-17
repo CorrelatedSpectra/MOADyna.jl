@@ -45,48 +45,45 @@ function _expand_wsvec(hoppings, file, n)
     return _nonempty_ws_blocks!(blocks, n)
 end
 
-function _nearest_ws_shifts(d, geometry, mesh, tolerance)
+function _image_geometry(B::SMatrix{D,D}) where {D}
+    inverse = inv(B)
+    row_norms = SVector{D}(ntuple(i -> norm(inverse[i, :]), D))
+    factor = qr(Matrix(B))
+    return (B, inverse, row_norms, SMatrix{D,D}(Matrix(factor.Q)), SMatrix{D,D}(factor.R))
+end
+
+# Minimize ‖d + B·shift‖ over integer shifts. The triangular solve supplies
+# an upper bound. Each row of B⁻¹ bounds one coordinate of the search box.
+function _nearest_images(within, d::SVector{D}, geometry, tolerance) where {D}
     B, inverse, row_norms, Q, R = geometry
     y = -(Q' * d)
-    trial = MVector{3,Int}(0, 0, 0)
-    for i in 3:-1:1
-        remainder = sum(R[i, j] * trial[j] for j in i+1:3; init=0.0)
-        trial[i] = round(Int, (y[i]-remainder)/R[i, i])
+    trial = MVector{D,Int}(undef)
+    for i in D:-1:1
+        remainder = sum(R[i, j] * trial[j] for j in i+1:D; init=0.0)
+        trial[i] = round(Int, (y[i] - remainder) / R[i, i])
     end
-    radius = norm(d + B * trial) + tolerance
     centre = -(inverse * d)
-    lower = ceil.(Int, centre - radius * row_norms)
-    upper = floor.(Int, centre + radius * row_norms)
-    ranges = ntuple(i -> lower[i]:upper[i], 3)
-    minimum_distance = Inf
-    for shift in Iterators.product(ranges...)
-        minimum_distance = min(minimum_distance, norm(d + B * SVector{3}(shift)))
-    end
-    shifts = NTuple{3,Int}[]
-    for shift in Iterators.product(ranges...)
-        distance = norm(d + B * SVector{3}(shift))
-        abs(distance-minimum_distance) < tolerance && push!(shifts, Tuple(mesh .* shift))
-    end
-    isempty(shifts) && throw(ArgumentError("no Wigner–Seitz image found; check lattice precision and distance tolerance"))
-    return shifts
+    bounds = (norm(d + B * trial) + tolerance) * row_norms
+    ranges = ntuple(i -> floor(Int, centre[i] - bounds[i]):ceil(Int, centre[i] + bounds[i]), D)
+    distance(shift) = norm(d + B * SVector{D}(shift))
+    candidates = Iterators.product(ranges...)
+    best = minimum(distance, candidates)
+    return [shift for shift in candidates if within(distance(shift) - best, tolerance)]
 end
 
 function _reconstruct_ws(hoppings, lattice, centres, mesh, tolerance)
     A = SMatrix{3,3,Float64}(lattice)
-    B = A * Diagonal(SVector{3,Int}(mesh))
-    inverse = inv(B)
-    row_norms = SVector{3}(ntuple(i -> norm(inverse[i, :]), 3))
-    factor = qr(Matrix(B))
-    geometry = (B, inverse, row_norms, SMatrix{3,3}(Matrix(factor.Q)), SMatrix{3,3}(factor.R))
+    periods = SVector{3,Int}(mesh)
+    geometry = _image_geometry(A * Diagonal(periods))
     cartesian = A * centres
     n = size(centres, 2)
     blocks = Dict{NTuple{3,Int},Matrix{ComplexF64}}()
     for (R, h) in hoppings, j in 1:n, i in 1:n
         iszero(h[i, j]) && continue
         d = A * SVector{3}(R) + SVector{3}(cartesian[:, j] - cartesian[:, i])
-        shifts = _nearest_ws_shifts(d, geometry, mesh, tolerance)
+        shifts = _nearest_images(<, d, geometry, tolerance)
         for shift in shifts
-            _add_ws_entry!(blocks, R .+ shift, i, j, h[i, j]/length(shifts), n)
+            _add_ws_entry!(blocks, R .+ Tuple(periods .* SVector{3}(shift)), i, j, h[i, j]/length(shifts), n)
         end
     end
     return _nonempty_ws_blocks!(blocks, n)

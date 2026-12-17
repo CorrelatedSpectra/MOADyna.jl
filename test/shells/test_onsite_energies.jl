@@ -64,19 +64,17 @@ using MOADyna.Shells: ShellModel, onsite_energies
             anchors = [(Ni_3d = 8, L_3d = 10) => 0.0])
     end
 
-    @testset "anchor mentions shell not in m → ArgumentError" begin
-        m = ShellModel([:Ni_3d, :L_3d])
-        err = try
-            onsite_energies(m; anchors = [
-                (Ni_3d = 8, Nonexistent = 10) => 0.0,
-                (Ni_3d = 9, L_3d = 9)         => 4.7,
-            ])
-            nothing
-        catch e
-            e
-        end
-        @test err isa ArgumentError
-        @test occursin("Nonexistent", err.msg) || occursin("not in", err.msg)
+    @testset "Independent anchors and selected couplings" begin
+        m = ShellModel(:Ni_2p, :Ni_3d, :L_3d)
+        shells = (:Ni_3d, :L_3d)
+        anchors = [(Ni_3d=8, L_3d=10) => 0.0, (Ni_3d=9, L_3d=9) => 4.7]
+        @test_throws ArgumentError onsite_energies(m; shells, anchors=fill(first(anchors), 2))
+        @test_throws "Nonexistent" onsite_energies(m; shells,
+            anchors=[(Ni_3d=8, Nonexistent=10) => 0.0, last(anchors)])
+        @test_throws ArgumentError onsite_energies(m; shells, anchors, U=(Ni_3D=7.3,))
+        @test_throws ArgumentError onsite_energies(m; shells, anchors, pairs=((:Ni_3d, :Ni_2p) => 1,))
+        @test_throws ArgumentError onsite_energies(m; shells, anchors,
+            pairs=((:Ni_3d, :L_3d) => 1, (:L_3d, :Ni_3d) => 1))
     end
 
     @testset "shells kwarg restricts the unknowns" begin

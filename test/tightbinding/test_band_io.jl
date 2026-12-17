@@ -41,6 +41,7 @@ using Printf
         @test reference.path === path
         @test read_wannier_bands(seed).path.points === nothing
 
+        seed = joinpath(dir, "explicit")
         open(seed * "_band.kpt", "w") do io
             println(io, 6)
             for j in 1:6
@@ -59,6 +60,7 @@ using Printf
         @test explicit.labels == labels
         @test explicit.breaks == [5]
 
+        seed = joinpath(dir, "rounded")
         write(seed * "_band.kpt", "3\n0 0 0 1\n0.166667 0 0 1\n0.333333 0 0 1\n")
         length_k = 2π / 0.04 / 3
         open(seed * "_band.labelinfo.dat", "w") do io
@@ -117,7 +119,7 @@ end
         @test ry.path.distance ≈ [0.0, 0.5/MOADyna.Units.bohr_angstrom]
         @test ry.path.points === nothing
         @test ry.metadata[:band_indices] == [4, 5]
-        write(joinpath(dir, "case.insp"), """
+        insp = """
             ### Figure configuration
             5.0 3.0
             10.0 15.0
@@ -129,17 +131,18 @@ end
             1 0.5
             1 999
             0 1 0.02
-            """)
+            """
+        write(joinpath(dir, "case.insp"), insp)
         ev = read_wien2k_bands(spaghetti)
         @test ev.energies == [0.1 0.2; 0.3 0.4]
         @test ev.metadata[:energy_reference] == :fermi
         spinfile = joinpath(dir, "case.spaghettiup_ene")
         cp(spaghetti, spinfile)
         @test read_wien2k_bands(spinfile).energies == ev.energies
-        insp = read(joinpath(dir, "case.insp"), String)
-        write(joinpath(dir, "case.insp"), replace(insp, "-5.0 5.0 2" => "-5.0 5.0 1", "1 0.5" => "0 999.0"))
+        no_reference = replace(insp, "1 0.5" => "0 999.0")
+        write(joinpath(dir, "case.insp"), replace(no_reference, "-5.0 5.0 2" => "-5.0 5.0 1"))
         @test !haskey(read_wien2k_bands(spaghetti).metadata, :fermi_energy_eV)
-        write(joinpath(dir, "case.insp"), replace(insp, "1 0.5" => "0 999.0"))
+        write(joinpath(dir, "case.insp"), no_reference)
         @test_throws ArgumentError read_wien2k_bands(spaghetti)
     end
 end
