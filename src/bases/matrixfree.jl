@@ -35,23 +35,14 @@ compiled terms. The result inherits the first action's threading setting.
 """
 matrixfree(A, basis::EagerBasis; kwargs...) = matrixfree(A, basis, basis; kwargs...)
 
-function matrixfree(A::OperatorSum, bra::EagerBasis, ket::EagerBasis; kwargs...)
-    _same_encoding(bra.encoding, ket.encoding) || throw(ArgumentError(
-        "source and destination bases must have identical site and mode encodings"))
-    return matrixfree(compile(A, ket), bra, ket; kwargs...)
-end
-
-function matrixfree(A::CompiledHamiltonian, bra::EagerBasis, ket::EagerBasis;
+function matrixfree(A::Union{OperatorSum,CompiledHamiltonian}, bra::EagerBasis, ket::EagerBasis;
                     threaded=:auto)
     _validate_threading(threaded)
-    A.basis_id == basis_id(ket) || throw(ArgumentError(
-        "compiled operator does not belong to the source basis"))
-    _same_encoding(bra.encoding, ket.encoding) || throw(ArgumentError(
-        "source and destination bases must have identical site and mode encodings"))
+    plan = _projection_plan(A, bra, ket)
     ket_index = _StateIndex(ket)
     bra_index = bra === ket ? ket_index : _StateIndex(bra)
     parallel = threaded === :auto ? Threads.nthreads() > 1 : threaded
-    return MatrixFreeOperator(A, _adjoint_plan(A, basis_id(bra)), bra, ket,
+    return MatrixFreeOperator(plan, _adjoint_plan(plan, basis_id(bra)), bra, ket,
                                bra_index, ket_index, parallel)
 end
 
@@ -128,17 +119,10 @@ function _mul_matrixfree_rows!(Y, A::MatrixFreeOperator{T}, X, alpha, beta, rows
     return nothing
 end
 
-function _matrixfree_mul!(Y, A::MatrixFreeOperator, X, alpha, beta)
-    Base.require_one_based_indexing(Y, X)
-    size(X, 1) == size(A, 2) && size(Y, 1) == size(A, 1) && size(X, 2) == size(Y, 2) ||
-        throw(DimensionMismatch("matrix-free action: incompatible input/output dimensions"))
-    Base.mightalias(Y, X) && throw(ArgumentError("output must not alias the input"))
-    (Base.mightalias(Y, A.bra.states) || Base.mightalias(Y, A.ket.states)) &&
-        throw(ArgumentError("output must not alias basis storage"))
-    if iszero(alpha)
-        iszero(beta) ? fill!(Y, zero(eltype(Y))) : (Y .*= beta)
-        return Y
-    end
+_aliases_storage(Y, A::MatrixFreeOperator) =
+    Base.mightalias(Y, A.bra.states) || Base.mightalias(Y, A.ket.states)
+
+function _mul_rows!(Y, A::MatrixFreeOperator, X, alpha, beta)
     if A.threaded && size(A, 1) > 1
         width = max(1, cld(size(A, 1), 4 * Threads.nthreads()))
         @tasks for rows in collect(Iterators.partition(1:size(A, 1), width))
@@ -149,20 +133,4 @@ function _matrixfree_mul!(Y, A::MatrixFreeOperator, X, alpha, beta)
         _mul_matrixfree_rows!(Y, A, X, alpha, beta, 1:size(A, 1))
     end
     return Y
-end
-
-LinearAlgebra.mul!(Y::StridedVector, A::MatrixFreeOperator, X::StridedVector,
-                   alpha::Number, beta::Number) = _matrixfree_mul!(Y, A, X, alpha, beta)
-LinearAlgebra.mul!(Y::StridedMatrix, A::MatrixFreeOperator, X::StridedMatrix,
-                   alpha::Number, beta::Number) = _matrixfree_mul!(Y, A, X, alpha, beta)
-LinearAlgebra.mul!(Y::StridedVector, A::MatrixFreeOperator, X::StridedVector) =
-    _matrixfree_mul!(Y, A, X, true, false)
-LinearAlgebra.mul!(Y::StridedMatrix, A::MatrixFreeOperator, X::StridedMatrix) =
-    _matrixfree_mul!(Y, A, X, true, false)
-
-function Base.:*(A::MatrixFreeOperator{T}, x::StridedVector{S}) where {T,S}
-    return mul!(Vector{promote_type(T,S)}(undef, size(A, 1)), A, x)
-end
-function Base.:*(A::MatrixFreeOperator{T}, X::StridedMatrix{S}) where {T,S}
-    return mul!(Matrix{promote_type(T,S)}(undef, size(A, 1), size(X, 2)), A, X)
 end

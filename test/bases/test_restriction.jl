@@ -7,6 +7,7 @@
         enc = EncodingMap(h)
         c = compile_restriction(n_fermion(h) == 2, enc)
         @test c.op === POPCOUNT
+        @test_throws ArgumentError MOADyna.Bases._compile_quantity(n_fermion(h), 0:2:2, enc)
         @test c.scale == 1
         @test c.min == 2
         @test c.max == 2

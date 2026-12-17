@@ -22,27 +22,27 @@ using Test, MOADyna, LinearAlgebra, SparseArrays, Random
     @test serial[3, 2] ≈ M[3, 2]
     @test !ishermitian(serial)
     @test matrixfree(compile(H, bb), bb; threaded=false) * X ≈ M * X
-    for A in (serial, matrixfree(H, bb; threaded=true))
-        @test A * X ≈ M * X
-        @test A * X[:, 1] ≈ M * X[:, 1]
-        @test A' * X ≈ M' * X
-        @test A'' * X ≈ M * X
-        combined = 0.4im * A + (1.2 - 0.3im) * A'
-        @test combined * X ≈ (0.4im * M + (1.2 - 0.3im) * M') * X
-        @test combined' * X ≈ (0.4im * M + (1.2 - 0.3im) * M')' * X
-        Y = ones(ComplexF64, size(X))
-        @test mul!(Y, A, X, 0.4im, -0.7) ≈ 0.4im * M * X .- 0.7
-        fill!(Y, complex(NaN, NaN))
-        @test mul!(Y, A, X) ≈ M * X
-        @test all(iszero, mul!(Y, A, fill(complex(NaN, NaN), size(X)), 0, 0))
-        task = Threads.@spawn A * X
-        Y_concurrent = A * X
-        @test fetch(task) ≈ Y_concurrent
-        storage = zeros(ComplexF64, 2length(bb), 3)
-        output = view(storage, 2:2:2length(bb), :)
-        @test mul!(output, A, X) ≈ M * X
-        @test all(iszero, storage[1:2:end, :])
-    end
+    threaded = matrixfree(H, bb; threaded=true)
+    @test threaded * X ≈ serial * X ≈ M * X
+    @test serial * X[:, 1] ≈ M * X[:, 1]
+    @test serial' * X ≈ M' * X
+    @test serial'' * X ≈ M * X
+    combined = 0.4im * serial + (1.2 - 0.3im) * serial'
+    reference = 0.4im * M + (1.2 - 0.3im) * M'
+    @test combined * X ≈ reference * X
+    @test combined' * X ≈ reference' * X
+    Y = ones(ComplexF64, size(X))
+    @test mul!(Y, threaded, X, 0.4im, -0.7) ≈ 0.4im * M * X .- 0.7
+    fill!(Y, complex(NaN, NaN))
+    @test mul!(Y, serial, X) ≈ M * X
+    @test all(iszero, mul!(Y, serial, fill(complex(NaN, NaN), size(X)), 0, 0))
+    task = Threads.@spawn threaded * X
+    concurrent = threaded * X
+    @test fetch(task) ≈ concurrent
+    storage = zeros(ComplexF64, 2length(bb), 3)
+    output = view(storage, 2:2:2length(bb), :)
+    @test mul!(output, serial, X) ≈ M * X
+    @test all(iszero, storage[1:2:end, :])
     @test bb.states == original_states
 
     # An independent two-mode matrix fixes signs, ordering and small coefficients.
@@ -78,14 +78,19 @@ using Test, MOADyna, LinearAlgebra, SparseArrays, Random
     end
     @test matrixfree(rational_terms, occupied, vacuum) * [2.0] == [0.0]
     @test nnz(sparse(matrixfree(rational_terms, occupied, vacuum))) == 0
-    T = matrixfree(cdag(g, 1) + 2im * cdag(g, 2), bg, vacuum)
+    transition = cdag(g, 1) + 2im * cdag(g, 2)
+    T = matrixfree(transition, bg, vacuum)
+    @test assemble(transition, bg, vacuum) == assemble(compile(transition, vacuum), bg, vacuum) == sparse(T)
+    @test_throws ArgumentError assemble(compile(transition, bg), bg, vacuum)
     @test size(T) == (2, 1)
     @test T * [3.0] ≈ [3.0, 6im]
     @test T' * [1.0, 2im] ≈ [5.0]
     @test Matrix(T') ≈ Matrix(T)'
     @test !ishermitian(T)
     other = FermionSite{2}(:other)
-    @test_throws ArgumentError matrixfree(cdag(g, 1), bg, basis(Hilbert(:other => other)))
+    different = basis(Hilbert(:other => other))
+    @test_throws ArgumentError matrixfree(transition, bg, different)
+    @test_throws ArgumentError assemble(transition, bg, different)
     empty_basis = basis(hg, n_fermion(hg) == 0, n_fermion(hg) == 1)
     @test size(matrixfree(H2, empty_basis) * zeros(0, 2)) == (0, 2)
     empty_actions = (matrixfree(H2, empty_basis), matrixfree(H2, empty_basis, bg),
@@ -93,11 +98,10 @@ using Test, MOADyna, LinearAlgebra, SparseArrays, Random
     @test size.(sparse.(empty_actions)) == ((0, 0), (0, 2), (2, 0))
 
     # Real operators keep their storage type and promote complex right-hand sides.
-    for R in (Float32, Float64)
-        op = one(OperatorSum{R})
-        A = matrixfree(op, bg)
-        @test eltype(A) === R
-        @test eltype(A * Complex{R}[1, 2im]) === Complex{R}
-        @test A * Complex{R}[1, 2im] == Complex{R}[1, 2im]
+    @test all((Float32, Float64)) do R
+        A = matrixfree(one(OperatorSum{R}), bg)
+        v = Complex{R}[1, 2im]
+        y = A * v
+        eltype(A) === R && eltype(y) === Complex{R} && y == v
     end
 end

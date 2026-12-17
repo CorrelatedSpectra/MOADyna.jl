@@ -1,11 +1,6 @@
 # =====================================================================
 # compile — lower an OperatorSum + basis to CompiledHamiltonian
 # =====================================================================
-#
-# Each symbolic chain is lowered
-# into a sequence of `CompiledEntry` records that the apply hot path can
-# consume without touching layer-1 symbolic types. Sx/Sy entries are
-# expanded into combinations of S+/S- at compile time.
 
 @enum EntryKind FERM_C FERM_CDAG BOS_B BOS_BDAG SPIN_SZ SPIN_SPLUS SPIN_SMINUS
 
@@ -50,15 +45,9 @@ end
 """
     CompiledHamiltonian{T}
 
-Opaque output of `compile(H, basis)` and the required input to `assemble`;
-it is the basis-resolved intermediate that maps a symbolic `OperatorSum`
-onto the concrete bit-encoding of a specific `EagerBasis`. Consumers should
-treat it as a black box: pass it to `assemble` to obtain the sparse matrix,
-or inspect `.basis_id` to verify it matches the target basis.
-
-Collection of compiled terms with their entries, prechecks, and a
-`basis_id` token to verify it's assembled against the basis it was
-compiled with.
+Operator terms resolved against a source basis by [`compile`](@ref). Pass
+the result to [`assemble`](@ref) or [`matrixfree`](@ref) with the same
+source basis.
 """
 struct CompiledHamiltonian{T<:Number}
     terms::Vector{CompiledTerm{T}}
@@ -127,12 +116,12 @@ Base.show(io::IO, h::CompiledHamiltonian{T}) where {T} =
 """
     compile(H::OperatorSum, basis::EagerBasis) -> CompiledHamiltonian
 
-Lower a layer-1 `OperatorSum` to its compiled form against `basis`'s
-encoding. Sx/Sy ladder entries are expanded into S+/S- at this stage.
+Resolve the modes of `H` in the bit encoding of `basis`, and expand
+`Sx` and `Sy` into raising and lowering operators. For a transition
+between sectors, compile against the initial (ket) basis.
 """
 function compile(H::OperatorSum{T}, basis::EagerBasis) where {T<:Number}
     enc = basis.encoding
-    # Determine output element type: ComplexF64 if any Sy is present, else T.
     Tout = _output_eltype(T, H)
 
     terms = CompiledTerm{Tout}[]
@@ -152,8 +141,8 @@ function compile(H::OperatorSum{T}, basis::EagerBasis) where {T<:Number}
     for term in H
         coef = term.coefficient
         chain = term.chain
-        # Expand Sx/Sy: produce a vector of (factor, expanded_chain) pairs.
-        expansions = _expand_spin_xy(chain)
+        expansions = any(e -> e.kind in (:Sx, :Sy), chain) ?
+            _expand_spin_xy(chain) : ((one(T), chain),)
         for (factor, expanded_chain) in expansions
             ccoef = Tout(coef * factor)
             ccoef == 0 && continue
@@ -241,19 +230,19 @@ end
 
 function _lower_entry(e::LadderEntry, enc::EncodingMap)::CompiledEntry
     site_name = name(e.site)
-    kind_layer1 = e.kind
-    if kind_layer1 === :c || kind_layer1 === :cdag
+    kind = e.kind
+    if kind === :c || kind === :cdag
         me = mode_entry(enc, site_name, e.label)
-        ck = kind_layer1 === :c ? FERM_C : FERM_CDAG
+        ck = kind === :c ? FERM_C : FERM_CDAG
         return CompiledEntry(ck, me.word_idx, me.bit_offset, me.nbits, me.max_val, 0)
-    elseif kind_layer1 === :b || kind_layer1 === :bdag
+    elseif kind === :b || kind === :bdag
         me = mode_entry(enc, site_name, ())
-        ck = kind_layer1 === :b ? BOS_B : BOS_BDAG
+        ck = kind === :b ? BOS_B : BOS_BDAG
         return CompiledEntry(ck, me.word_idx, me.bit_offset, me.nbits, me.max_val, 0)
-    elseif kind_layer1 === :Sz || kind_layer1 === :Splus || kind_layer1 === :Sminus
+    elseif kind === :Sz || kind === :Splus || kind === :Sminus
         me = mode_entry(enc, site_name, ())
-        ck = kind_layer1 === :Sz ? SPIN_SZ :
-             kind_layer1 === :Splus ? SPIN_SPLUS : SPIN_SMINUS
+        ck = kind === :Sz ? SPIN_SZ :
+             kind === :Splus ? SPIN_SPLUS : SPIN_SMINUS
         # The LadderEntry's label `(mz,)` selects which |mz⟩ component the
         # operator acts on: Sz(s, mz) is the term `mz · |mz⟩⟨mz|`,
         # S±(s, mz) the term that takes |mz⟩ → |mz±1⟩ with the standard
@@ -269,7 +258,7 @@ function _lower_entry(e::LadderEntry, enc::EncodingMap)::CompiledEntry
         return CompiledEntry(ck, me.word_idx, me.bit_offset, me.nbits, me.max_val,
                              target_encoded)
     else
-        throw(ArgumentError("Unknown LadderEntry kind: $kind_layer1"))
+        throw(ArgumentError("Unknown LadderEntry kind: $kind"))
     end
 end
 
@@ -364,9 +353,6 @@ function _build_boson_reqs!(boson_reqs::Vector{Tuple{Int,Int,Int}},
     end
     return length(boson_reqs) - n0
 end
-
-# --- Output eltype helper --------------------------------------------------
-
 
 function _adjoint_compiled_entry(e::CompiledEntry)
     kind = e.kind === FERM_C ? FERM_CDAG : e.kind === FERM_CDAG ? FERM_C :

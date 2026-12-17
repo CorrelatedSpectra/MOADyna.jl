@@ -81,7 +81,7 @@ function _sample_basis(h::Hilbert, restrictions, count::Int; rng, max_work::Int=
         rank = rand(rng, big(0):j)
         push!(ranks, rank in ranks ? j : rank)
     end
-    states = zeros(UInt64, count * enc.nwords)
+    states = zeros(UInt64, Base.checked_mul(count, enc.nwords))
     for (i, rank) in enumerate(sort!(collect(ranks)))
         remaining = bounds
         for (pos, entry) in enumerate(counter.entries)

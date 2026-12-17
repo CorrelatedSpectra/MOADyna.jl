@@ -57,6 +57,36 @@
         @test !_state_less_flat(buf, nwords, 1, 1)
     end
 
+    @testset "Fermion site spanning more than one word" begin
+        using LinearAlgebra: eigvals
+        using Random: MersenneTwister
+        using SparseArrays: nnz
+        bath = FermionSite{100}(:bath)
+        h = Hilbert(:bath => bath)
+        nf = n_fermion(h)
+        single = basis(h, nf == 1)
+        @test single.nwords == 2 && length(single) == 100
+        @test allunique(Tuple(get_state(single, i)) for i in 1:100)
+        sample, dim = MOADyna.Bases._sample_basis(h, nf == 1, 100; rng=MersenneTwister(1))
+        @test dim == 100 && sample.states == single.states
+
+        # Modes 1, 65 and 100 form a three-site chain with 97 spectators.
+        idx = [get_index(single, state) for state in (UInt64[1, 0], UInt64[0, 1], UInt64[0, 1 << 35])]
+        number = assemble(n(bath, 100), single)
+        @test nnz(number) == 1 && number[idx[3], idx[3]] == 1
+        H = add_hc(cdag(bath, 1) * c(bath, 65) + cdag(bath, 65) * c(bath, 100))
+        M = assemble(H, single)
+        @test nnz(M) == 4 && eigvals(Matrix(M[idx, idx])) ≈ [-sqrt(2), 0, sqrt(2)]
+        x = collect(1.0:100)
+        @test matrixfree(H, single) * x == M * x
+
+        # Compose separate sector transitions so symbolic simplification cannot cancel the signs.
+        vacuum, pair = basis(h, nf == 0), basis(h, nf == 2)
+        remove(i, j) = assemble(c(bath, i), vacuum, single) * assemble(c(bath, j), single, pair)
+        ab, ba = remove(1, 65), remove(65, 1)
+        @test nnz(ab) == 1 && ab == -ba
+    end
+
     @testset "padding when site span would straddle a word" begin
         # Two FermionSite{40} sites: each is 40 bits, total 80 bits, but the
         # second straddles word 1, so it must move to word 2.

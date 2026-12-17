@@ -9,6 +9,8 @@
         @test length(Hc) == 1
         @test Hc.basis_id == basis_id(b)
         @test Hc.nwords == 1
+        exact = onebody(reshape([2^53 + 1], 1, 1), h)
+        @test only(compile(exact, b).terms).coef === 2^53 + 1
     end
 
     @testset "basis_id mismatch throws on assemble" begin

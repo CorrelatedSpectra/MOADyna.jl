@@ -1,49 +1,32 @@
-# src/bases/embed.jl
-#
-# Embed a state vector from one basis into another. Pure basis-arithmetic;
-# does not require the Shells layer. Used for cross-sector spectroscopy
-# where the ground state lives in a smaller basis than the dipole-coupled
-# intermediate state.
-
 """
-    embed(psi, basis_a => basis_b) -> Vector
+    embed(X, from => to)
 
-Embed state vector `psi` (defined in `basis_a`) into a typically larger
-`basis_b` that contains all the states of `basis_a`. The result is a
-vector of length `length(basis_b)` whose entry at each `basis_b` index
-matches the corresponding `basis_a` amplitude (or zero if absent —
-though by contract every `basis_a` state must be present in `basis_b`).
-
-# Arguments
-
-- `psi::AbstractVector` — state vector in `basis_a`.
-- `basis_a => basis_b` — pair of `EagerBasis` objects with `basis_a`'s
-  states forming a subset of `basis_b`'s states.
-
-# Errors
-
-- `DimensionMismatch` if `length(psi) != length(basis_a)`.
-- `ArgumentError` if any state in `basis_a` is not present in `basis_b`.
-
-# Example
-```julia
-basis_gs  = EagerBasis(m, n(:Ni_2p) == 6, n(:Ni_3d) + n(:L_3d) == 16)
-basis_xas = EagerBasis(m, n(:Ni_2p) in 5:6, total(m) == 24)
-psi_xas = embed(psi_gs, basis_gs => basis_xas)
-```
+Embed a vector or the columns of a matrix into a larger basis. The bases
+must share a mode encoding and every state in `from` must occur in `to`.
+Amplitudes on additional states are zero.
 """
-function embed(psi::AbstractVector, bases::Pair{<:EagerBasis, <:EagerBasis})
-    basis_a, basis_b = bases.first, bases.second
-    length(psi) == length(basis_a) || throw(DimensionMismatch(
-        "embed: vector length $(length(psi)) does not match basis_a size $(length(basis_a))"))
-
-    psi_b = zeros(eltype(psi), length(basis_b))
-    for i in 1:length(basis_a)
-        state = get_state(basis_a, i)
-        j = get_index(basis_b, state)
-        j > 0 || throw(ArgumentError(
-            "embed: basis_a state $i (= $(state)) not present in basis_b"))
-        psi_b[j] = psi[i]
+function embed(X::AbstractVecOrMat, bases::Pair{<:EagerBasis,<:EagerBasis})
+    from, to = bases
+    Base.require_one_based_indexing(X)
+    size(X, 1) == length(from) || throw(DimensionMismatch(
+        "expected $(length(from)) source amplitudes, got $(size(X, 1))"))
+    _same_encoding(from.encoding, to.encoding) ||
+        throw(ArgumentError("embedding requires identical site and mode encodings"))
+    Y = X isa AbstractVector ? zeros(eltype(X), length(to)) :
+                              zeros(eltype(X), length(to), size(X, 2))
+    # Both lists are sorted in the same word order. Scan the destination once.
+    j = 1
+    for i in 1:length(from)
+        state = get_state(from, i)
+        while j <= length(to) && _state_less_query(to, j, state)
+            j += 1
+        end
+        j <= length(to) && !_query_less_state(state, to, j) ||
+            throw(ArgumentError("destination basis omits source state $i"))
+        @inbounds for col in axes(X, 2)
+            Y[j, col] = X[i, col]
+        end
+        j += 1
     end
-    return psi_b
+    return Y
 end
