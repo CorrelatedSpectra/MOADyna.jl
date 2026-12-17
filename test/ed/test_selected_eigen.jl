@@ -33,14 +33,32 @@
     # A complete degenerate target block must survive selection.
     s1, s2 = SpinSite{1//2}(:s1), SpinSite{1//2}(:s2)
     spin_basis = basis(Hilbert(:s1 => s1, :s2 => s2))
-    x1, y1, z1 = S(s1)
-    x2, y2, z2 = S(s2)
-    ferro = -(x1 * x2 + y1 * y2 + z1 * z2)
+    ferro = -(S(s1) ⋅ S(s2))
     result = selected_eigen(ferro, spin_basis; restrictions=nothing,
         max_states=4, residual_tol=1e-10)
     @test length(result.eigen.values) == 3
     @test result.eigen.values ≈ fill(-0.25, 3)
     @test result.eigen.vectors' * result.eigen.vectors ≈ I atol=1e-12
+
+    @testset "Multiplet across two basis enlargements" begin
+        site = FermionSite{4}(:d)
+        hd = Hilbert(:d => site)
+        allowed = n_fermion(hd) == 1
+        full = basis(hd, allowed)
+        seed = MOADyna.Bases._selected_basis(full, UInt64[1, 2]; restrictions=allowed)
+        # One zero mode is decoupled. The second reaches modes 3 and 4 in turn.
+        δ, t = 1e-9, 0.25
+        g = sqrt(δ * (1 - t^2))
+        M = [0.0 0 0 0; 0 δ g 0; 0 g 1 t; 0 0 t 1]
+        H = onebody(M, hd)
+        @test all((:sparse, :matrixfree)) do backend
+            result = selected_eigen(H, seed; restrictions=allowed, backend, max_states=4,
+                                    dense_below=0, residual_tol=1e-10)
+            V = embed(result.eigen.vectors, result.basis => full)
+            result.iterations == 3 && size(V, 2) == 2 && V' * V ≈ I &&
+                norm(M * V) <= 1e-10 && result.residual_norm <= 1e-10
+        end
+    end
 
     # Virtual hopping resolves a flat seed before its full manifold is needed.
     flat_site = FermionSite{8}(:flat)

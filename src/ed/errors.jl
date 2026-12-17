@@ -1,16 +1,10 @@
 """
     ConvergenceError <: Exception
 
-Thrown when `eigen(...)` on the Krylov path doesn't converge to the
-requested number of eigenpairs.
-
-# Fields
-- `converged::Int`              — number of eigenpairs that did converge
-- `normres::Vector{Float64}`    — per-eigenpair residual norms; independently
-  measured when the final check fails, otherwise reported by KrylovKit
-- `info`                        — original KrylovKit `ConvergenceInfo` for diagnostics
-
-Use [`max_normres`](@ref) for the worst-case scalar diagnostic.
+Krylov iteration failed to converge the requested eigenpairs. `converged`
+counts accepted roots, `normres` gives the per-root residual norms, and
+`info` contains the original KrylovKit diagnostics. The final check uses
+residuals recomputed with the supplied Hamiltonian.
 """
 struct ConvergenceError <: Exception
     converged::Int
@@ -21,9 +15,7 @@ end
 """
     max_normres(e::ConvergenceError) -> Float64
 
-Largest per-eigenpair residual norm at termination, or `NaN` if the
-residual vector was empty (shouldn't happen for any reasonable
-KrylovKit run, but defensive).
+Return the largest residual norm, or `NaN` if no norms are available.
 """
 max_normres(e::ConvergenceError) = isempty(e.normres) ? NaN : maximum(e.normres)
 

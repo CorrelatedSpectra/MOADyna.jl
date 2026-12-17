@@ -12,17 +12,33 @@ function KrylovKit.apply(A::_KrylovBlockAction, block::KrylovKit.Block)
 end
 
 function _krylov_eigenpairs(action, x0, n, which; tol, maxiter, krylovdim)
-    isfinite(tol) && tol > 0 || throw(ArgumentError("tol must be finite and positive"))
+    T = float(eltype(action))
+    N = size(action, 1)
+    supplied = x0 === nothing ? 0 : size(x0, 2)
+    X = Matrix{T}(undef, N, n)
+    if supplied > 0
+        copyto!(X, x0)
+        for j in 1:supplied
+            v = @view X[:, j]
+            magnitude = norm(v)
+            isfinite(magnitude) && magnitude > 0 ||
+                throw(ArgumentError("each x0 column must have a finite, nonzero norm"))
+            v ./= magnitude
+        end
+    end
+    # A complete block needs no search directions. The coordinate basis gives
+    # an exactly zero initial residual without roundoff from a full QR.
+    if n == N && n > 1
+        copyto!(X, I)
+    elseif supplied < n
+        randn!(MersenneTwister(supplied), @view X[:, supplied+1:n])
+    end
     if n == 1
         algorithm = KrylovKit.Lanczos(; tol, maxiter, krylovdim)
-        return KrylovKit.eigsolve(action, vec(x0), n, which, algorithm)
+        return KrylovKit.eigsolve(action, vec(X), n, which, algorithm)
     end
-    rng = copy(_DEFAULT_X0_RNG)
-    X = randn(rng, eltype(x0), size(x0, 1), n)
-    X[:, 1:size(x0, 2)] = reshape(x0, size(x0, 1), :)
-    # Complete the requested starting space even if a supplied seed coincides
-    # with one of the random columns. Householder QR supplies orthogonal columns.
-    Q = Matrix(qr(X).Q)
+    # Householder QR completes the block even if supplied columns are dependent.
+    Q = n == N ? X : Matrix(qr!(X).Q)
     initial = KrylovKit.Block([Q[:, j] for j in 1:n])
     # Share the residual budget across columns without resolving roundoff noise.
     # The unit bound also keeps the normalized initial block at loose tolerances.
