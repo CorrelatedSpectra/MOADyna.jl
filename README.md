@@ -37,7 +37,7 @@ core-level spectroscopy.
 - **Wannier90 interface and tight-binding models.** Import hopping Hamiltonians
   and crystal geometry, compare bands with DFT, and select clusters around chosen
   atoms. Rotate ligand orbitals or construct supercells with their connecting
-  hoppings. The [Wannier90 tutorial](docs/src/tut/wannier.md) follows this workflow
+  hoppings. The [Wannier90 tutorial](https://correlatedspectra.github.io/MOADyna.jl/stable/tut/wannier/) follows this workflow
   through to XAS.
 - **Matrix-free calculations.** `matrixfree(H, basis)` applies operators without
   storing matrix elements, using the same eigensolvers and spectroscopy interfaces.
@@ -49,10 +49,11 @@ core-level spectroscopy.
   representations, including single-particle Green's functions (`:addition` /
   `:removal` / `:both`) and finite-temperature thermal averages.
 - **Core-level spectroscopy.** `xas`, `rixs`, and `fluorescence_yield` return
-  `SpectraTensor` objects that retain their Lanczos data — re-broaden, slice,
-  contract to any polarization, save/load HDF5, plot via an optional `Plots.jl`
-  recipe. Optical conductivity, dynamical structure factor, and the full Kubo
-  susceptibility (`kubo_response`) are also provided.
+  `SpectraTensor` objects with HDF5 I/O and optional `Plots.jl` recipes;
+  zero-temperature `xas` and `rixs` retain their Lanczos data for polarization
+  contraction and re-broadening (along the energy-loss axis for `rixs`). Optical
+  conductivity, dynamical structure factor, and the full Kubo susceptibility
+  (`kubo_response`) are also provided.
 - **Atomic multiplets.** Slater–Condon Coulomb (single- and cross-shell),
   one-body spin–orbit (`LS`), irrep-projected crystal field (`Akm`) and
   hybridization (`hop`), and Wigner–Eckart transition operators (`dipole`,
@@ -72,9 +73,8 @@ using Pkg
 Pkg.add("MOADyna")
 ```
 
-Development and CI use the latest stable Julia, currently 1.13. Julia
-1.10–1.12 are expected to work, but are not covered by CI. See
-[`CHANGELOG.md`](CHANGELOG.md) for what each release changed.
+MOADyna requires Julia 1.10 or newer and is tested in CI on the latest stable
+release. See [`CHANGELOG.md`](CHANGELOG.md) for what each release changed.
 
 Julia automatically precompiles packages during normal installation with
 `Pkg.add` or `Pkg.instantiate`, saving compiled code for later sessions. No
@@ -117,7 +117,7 @@ E = eigen(H, hub_basis; n = 4)        # 4 lowest states; or assemble() for your 
 Sparse storage is recommended for routine spectroscopy. To solve on the same
 basis without storing the Hamiltonian matrix, use
 `eigen(H, hub_basis; backend=:matrixfree, n=4)`. The
-[matrix-free tutorial](docs/src/tut/matrixfree.md) explains when to choose this
+[matrix-free tutorial](https://correlatedspectra.github.io/MOADyna.jl/stable/tut/matrixfree/) explains when to choose this
 backend and how to let the solver construct or adapt a basis automatically.
 
 ## A complete NiO L₂,₃ XAS calculation
@@ -157,15 +157,14 @@ H_XAS = H_common + coulomb(m, :Ni_2p, :Ni_3d; U=8.5, F=p_xas.Fpd, G=p_xas.Gpd) +
 
 basis_gs  = basis(m, nshells(m, :Ni_2p) == 6,
                      nshells(m, :Ni_3d) + nshells(m, :L_3d) == 18)         # 190 states
-basis_xas = basis(m, nshells(m, :Ni_2p) in 5:6, total(m) == 24)            # 310 states
+basis_xas = basis(m, nshells(m, :Ni_2p) == 5, total(m) == 24)               # 120 states
 
 gs_eig = eigen(H_GS, basis_gs; n = 1)
-psi0   = embed(gs_eig.vectors[:, 1], basis_gs => basis_xas)
-
-spec_x = xas(assemble(compile(H_XAS, basis_xas), basis_xas), basis_xas,
-             dipole(m, :Ni_2p => :Ni_3d)[1], psi0;
-             omega_grid = range(-15.0, 25.0; length = 801),
-             Gamma = 0.6, Eg = gs_eig.values[1])
+spec_x = xas(assemble(H_XAS, basis_xas), basis_xas,
+             dipole(m, :Ni_2p => :Ni_3d), gs_eig;
+             initial_basis = basis_gs,
+             omega_grid    = range(-15.0, 25.0; length = 801),
+             Gamma         = 0.6)
 ```
 
 A compact block of MOADyna primitives produces a tensor-valued spectrum ready to
@@ -178,18 +177,17 @@ through step by step in the [NiO tutorial](https://correlatedspectra.github.io/M
 
 The [`examples/`](examples/) directory contains runnable scripts:
 
-- 4-site Hubbard chain (operator algebra)
-- Spin-S Heisenberg chain (any S, same syntax)
-- Bose–Hubbard with occupation cutoff
-- Hubbard–Holstein (electron–phonon coupling)
-- **NiO L₂,₃ XAS** — multiplet calculation, three polarizations
-- **NiO L₃ RIXS** — full (ω_in, ω_out) intensity map
-- **NiO L₂,₃ XAS (compact)** — same calculation on a `n_2p = 5`-only basis
-- **NiO 3d nIXS** — non-resonant inelastic X-ray scattering multipoles
-- **[Matrix-free Hubbard chain](examples/09_matrixfree.jl)** — ground state,
-  dynamical response, and residual-controlled basis selection
-- **[Wannier90 to cluster XAS](examples/la3ni2o7/)** — DFT band comparisons,
-  geometric cluster selection, and ligand construction
+- **[4-site Hubbard chain](examples/01_hubbard_chain.jl)** — operator algebra, conserved sector, and ED
+- **[Spin-S Heisenberg chain](examples/02_spin_chain.jl)** — `S(s1) ⋅ S(s2)` for arbitrary spin `S`
+- **[Bose–Hubbard chain](examples/03_bose_hubbard.jl)** — bosonic occupation cutoff and ground state
+- **[Hubbard–Holstein chain](examples/04_holstein.jl)** — electron–phonon coupling on a mixed fermion–boson basis
+- **[NiO L₂,₃ XAS](examples/05_nio_xas.jl)** — charge-transfer multiplet calculation across three polarizations
+- **[NiO L₃ RIXS](examples/06_nio_rixs.jl)** — resonant `(ω_in, ω_out)` Kramers–Heisenberg map
+- **[NiO L₂,₃ XAS (compact)](examples/07_nio_xas_compact.jl)** — rectangular cross-sector transitions on a `n_2p = 5`-only basis
+- **[NiO 3d nIXS](examples/08_nio_nixs.jl)** — non-resonant inelastic X-ray scattering multipoles `S(q, ω)`
+- **[Matrix-free Hubbard chain](examples/09_matrixfree.jl)** — ground state, dynamical response, and residual-controlled basis selection
+- **[Tight-binding & ligand rotations](examples/10_wannier.jl)** — bands, finite clusters, ligand basis, and supercells
+- **[Wannier90 to cluster XAS](examples/la3ni2o7/)** — DFT band comparisons, geometric cluster selection, and bilayer XAS
 
 ## Documentation
 
@@ -199,12 +197,12 @@ reference.
 Useful entry points:
 
 - [Getting started](https://correlatedspectra.github.io/MOADyna.jl/stable/tut/getting_started/) — installation and first calculation
-- [Matrix-free calculations](docs/src/tut/matrixfree.md) — choosing a backend, threading, and selected spaces
+- [Matrix-free calculations](https://correlatedspectra.github.io/MOADyna.jl/stable/tut/matrixfree/) — choosing a backend, threading, and selected spaces
 - [NiO: XAS, RIXS, and nIXS](https://correlatedspectra.github.io/MOADyna.jl/stable/tut/nio/) — a complete worked multiplet calculation
-- [Interfacing with Wannier90](docs/src/tut/wannier.md) — reading DFT inputs, comparing bands, and constructing a cluster for XAS
-- [Manual](https://correlatedspectra.github.io/MOADyna.jl/stable/man/intro/) — operator algebra, bases, ED, responses, spectroscopy
+- [Interfacing with Wannier90](https://correlatedspectra.github.io/MOADyna.jl/stable/tut/wannier/) — reading DFT inputs, comparing bands, and constructing a cluster for XAS
+- [Manual](https://correlatedspectra.github.io/MOADyna.jl/stable/man/intro/) — operator algebra, bases, ED, responses, spectroscopy, tight-binding
 - [Library reference](https://correlatedspectra.github.io/MOADyna.jl/stable/lib/algebra/) — every exported function
-- [Importing calculation data](docs/src/app/importing_data.md) — operator and wavefunction text files
+- [Importing calculation data](https://correlatedspectra.github.io/MOADyna.jl/stable/app/importing_data/) — Wannier90, DFT band, and Quanty operator/wavefunction text files
 
 The docs are built from [`docs/src/`](docs/src/) with Documenter.jl. Developer
 validation notes and reference data live under
@@ -221,7 +219,7 @@ mode_map = i -> (:s, i + 1)           # external 0-indexed → MOADyna 1-indexed
 H        = read_quanty_operator("hamiltonian_dump.txt", hilbert, mode_map)
 ```
 
-See [Importing calculation data](docs/src/app/importing_data.md) for operator,
+See [Importing calculation data](https://correlatedspectra.github.io/MOADyna.jl/stable/app/importing_data/) for operator,
 wavefunction, and eigenvalue readers.
 
 ## Citing
@@ -247,9 +245,10 @@ in CI — see
 
 ## Acknowledgments
 
-MOADyna builds on the Julia numerical ecosystem — notably KrylovKit.jl (eigensolvers)
-and WignerSymbols.jl (angular-momentum coupling), plus HDF5.jl, OhMyThreads.jl,
-StaticArrays.jl, and DataStructures.jl. See
+MOADyna builds on the Julia numerical ecosystem — notably KrylovKit.jl (eigensolvers
+and linear solves) and WignerSymbols.jl (angular-momentum coupling), plus HDF5.jl,
+OhMyThreads.jl, StaticArrays.jl, DataStructures.jl, and optional extensions for
+Optim.jl and Plots.jl / RecipesBase.jl. See
 [Acknowledgments](https://correlatedspectra.github.io/MOADyna.jl/stable/app/acknowledgments/) for the full list and citations.
 
 ## License

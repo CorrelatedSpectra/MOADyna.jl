@@ -56,8 +56,10 @@ Matrix-free operators always use the iterative solver. Key keywords:
 |---|---|
 | `n` | number of eigenpairs to return |
 | `backend` | for symbolic input: `:sparse` (default) or `:matrixfree` |
-| `which` | which end of the spectrum (`:SR` smallest-real by default) |
-| `krylovdim`, `tol`, `maxiter` | forwarded to the Krylov path for large sectors |
+| `which` | which end of the spectrum (`:SR` smallest-real by default, `:LR`, or `:LM`) |
+| `dense_below` | dense LAPACK cutoff for sparse storage (`1024` by default) |
+| `krylovdim`, `tol`, `maxiter` | Krylov subspace size, residual tolerance, and restart limit |
+| `degen_tol` | eigenvalue clustering tolerance for degenerate-multiplet orthonormalization (`1e-8`) |
 | `threaded` | Hamiltonian multiplication: `:auto` (default), `true`, or `false` |
 | `x0` | initial vector or block with at most `n` columns; copied before use |
 
@@ -107,35 +109,19 @@ See [Matrix-free Calculations](@ref) for a worked example and
 
 ## Multiplication threads
 
-Start Julia with multiple threads to make workers available. For a batch
-calculation on Julia 1.12 or later, use `julia --threads=4,0 --project`: `4,0`
-requests four workers and no separate interactive pool. On Julia 1.10, use
-`julia --threads=4 --project`, which has no interactive pool by default.
-Keeping a batch calculation on the
-worker pool can reduce task handoff overhead; interactive sessions can still
-use a separate interactive pool. `threaded=:auto` uses workers for sufficiently large sparse
-Hamiltonian products; small products remain serial to avoid scheduling overhead.
-Use `threaded=true` to force the threaded kernel or `threaded=false` to force the
-serial kernel for a calculation:
+Start Julia with multiple worker threads (e.g. `julia --threads=4 --project`) to
+enable parallel operator products. By default, `threaded = :auto` threads large
+sparse products (`Float32`/`Float64`/`ComplexF32`/`ComplexF64` CSC matrices)
+while keeping small sectors serial and preserving any threading setting chosen on
+a [`MatrixFreeOperator`](@ref). Pass `threaded = true` or `threaded = false` to
+override operator-product threading for a solve (independent of BLAS thread
+counts):
 
 ```@example ed
 sys_serial = eigen(H, b; n = 4, dense_below = 0, threaded = false)
 sys_threaded = eigen(H, b; n = 4, dense_below = 0, threaded = true)
 sys_threaded.values ≈ sys_serial.values
 ```
-
-For matrix-free operators, `:auto` preserves the threading choice made by
-`matrixfree`; `true` and `false` override it for the current solve. The default
-constructor uses the available Julia threads.
-
-This keyword controls operator multiplication in the Krylov solver.
-It does not change basis construction, Hamiltonian assembly, dense solver
-selection, or BLAS thread settings. `true` uses the available Julia threads and
-still runs on one worker when Julia was started with one thread. The Hamiltonian
-must remain fixed during a solve; the solver reuses its prepared sparse action.
-The threaded kernel supports CSC matrices with `Float32`, `Float64`,
-`ComplexF32`, or `ComplexF64` entries. Other matrix types retain their existing
-multiplication methods.
 
 ## Degeneracy
 
@@ -206,11 +192,10 @@ The lowest `n` states include any degenerate cluster crossing that boundary in
 the selected Hamiltonian. Resolving the multiplicity of the full allowed space
 also requires adequate seed coverage.
 
-`max_states` is required by this lower-level interface. `max_candidates` bounds
-unique generated states before cancellation; discovery uses per-thread
-workspaces, so temporary memory also depends on the thread count. An infinite
-residual in a failed result indicates that the candidate limit prevented the
-residual check from finishing.
+`max_states` is required by `selected_eigen`, and `max_candidates` bounds the
+number of unique external determinants generated per step. An `Inf` residual in
+a [`SelectionConvergenceError`](@ref) indicates that `max_candidates` was
+reached before the external residual sweep finished.
 
 For spectroscopy on a selected response basis, use [`selected_response`](@ref)
 to check convergence at the frequencies and broadening of interest.

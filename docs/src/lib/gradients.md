@@ -1,22 +1,25 @@
 # Gradients
 
-Differentiable ``T = 0`` XAS forward model: the map from physical
-parameters ``\theta`` (Slater reductions, charge-transfer ``\Delta``,
-``10Dq`` / ``A_{km}`` scale, hybridization and ``\zeta`` scales) to a
-spectrum, made differentiable in ``\theta``.
+Differentiable ``T = 0`` XAS forward model mapping physical parameters
+``\theta`` (Slater integrals, charge-transfer ``\Delta``, crystal-field
+splittings, hybridization, and spin-orbit scales) to absorption spectra and
+their sensitivities.
 
-Derivatives are computed **forward-mode with an analytic resolvent** —
-not by reverse-mode AD through the eigensolver. The differentiated path
-uses frozen Krylov and ``\omega``-grid settings, and the exposed
-contract is a VJP/pullback (and JVP) over a *degeneracy-clustered
-spectral measure*: ``\partial(\text{cluster energy},\ \text{summed
-residues})/\partial\theta``.
+Derivatives are evaluated analytically in forward mode through the ground-state
+linear response and intermediate-state resolvent rather than differentiating
+through an iterative eigensolver. Isolated degenerate ground-state manifolds on
+explicit ground Hamiltonians are supported via `allow_degenerate = true`
+(provided no parameter splits the multiplet to first order), polarised
+contractions via `polarisation = ε`, and separate initial/intermediate Fock
+sectors via rectangular `(Nf, Ng)` transition matrices (omitting `embedding`).
+Both JVP/Jacobian (`spectrum_and_jvp`, `jacobian`) and VJP/pullback
+(`spectrum_with_pullback`) interfaces are provided, together with
+degeneracy-clustered spectral-measure derivatives (`spectral_clusters_jvp`).
 
 !!! note "Accessing these names"
-    `MOADyna.Gradients` is not re-exported by `using MOADyna`, because several
-    of its names (`spectrum`, `jacobian`, `hamiltonian`, `groundstate`,
-    …) are deliberately generic. Reach them module-qualified, or bind
-    the module once:
+    `MOADyna.Gradients` is not re-exported by `using MOADyna` so that generic
+    names (`spectrum`, `jacobian`, `hamiltonian`, `groundstate`, …) stay out of
+    the top-level namespace. Access them module-qualified or bind an alias:
 
     ```julia
     using MOADyna
@@ -27,20 +30,11 @@ residues})/\partial\theta``.
     J     = G.jacobian(model, θ)
     ```
 
-Parameter *inference* — the observation model (broadening, background,
-energy calibration, normalization, noise) and the Bayesian layer — lives
-in a separate sibling package that depends on MOADyna; MOADyna itself never
-hard-depends on an ML stack. The deterministic point-estimate fit
-[`MOADyna.Gradients.fit_spectrum`](@ref) is available when `Optim` is
-loaded (weak-dependency extension).
-
-`AffineModel` accepts sparse matrices or matrix-free terms on a fixed basis.
-Matrix-free combinations retain compiled operator plans, and the ground-state
-gap is checked with an iterative two-state solve. Ground-state and resolvent
-derivatives use operator products throughout. The selected basis must stay fixed
-while differentiating; derivatives of determinant selection are not defined.
-Full-spectrum analysis, including automatic spectral-window construction,
-requires explicitly stored matrices.
+`AffineModel` accepts dense matrices, sparse matrices, or matrix-free operators
+on a fixed basis; full-spectrum diagnostics, `allow_degenerate = true`, and
+automatic spectral-window construction require explicit (dense or sparse)
+matrices. When `Optim.jl` is loaded, the `MOADynaOptimExt` extension enables
+deterministic parameter fitting via [`MOADyna.Gradients.fit_spectrum`](@ref).
 
 ```@autodocs
 Modules = [MOADyna.Gradients]

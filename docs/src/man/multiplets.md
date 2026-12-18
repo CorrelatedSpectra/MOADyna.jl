@@ -18,8 +18,6 @@ other part of a Hamiltonian and assemble through the same [`compile`](@ref) /
 
 This chapter is task-oriented: it walks the construction of a transition-metal
 multiplet Hamiltonian term by term, then the transition operators used for spectroscopy.
-It covers the standard multiplet and transition operators currently implemented in MOADyna
-v0.2.
 
 ## The shell registry
 
@@ -108,6 +106,29 @@ H_hyb = V_eg  * hop(m, :Ni_3d, :L_3d, :Oh; irrep = :Eg) +
 H_hyb isa OperatorSum
 ```
 
+## Onsite energies (charge-transfer anchors)
+
+In a charge-transfer multiplet calculation, per-shell onsite energies
+``\varepsilon_s`` fix the relative centers of gravity of configurations such as
+``|2p^6 3d^8 L^{10}\rangle``, ``|2p^6 3d^9 L^9\rangle`` (at ``\Delta``), and
+``|2p^5 3d^9 L^{10}\rangle`` after accounting for monopole Hubbard repulsions
+``U_{dd}`` and ``U_{pd}``. [`onsite_energies`](@ref) solves this linear anchor
+system directly:
+
+```@example shells
+U_dd, U_pd, Δ = 7.3, 8.5, 4.7
+es = onsite_energies(m;
+    U       = (Ni_3d = U_dd,),
+    pairs   = ((:Ni_2p, :Ni_3d) => U_pd,),
+    anchors = [
+        (Ni_2p = 6, Ni_3d = 8, L_3d = 10) => 0.0,
+        (Ni_2p = 6, Ni_3d = 9, L_3d = 9)  => Δ,
+        (Ni_2p = 5, Ni_3d = 9, L_3d = 10) => 0.0,
+    ])
+H_onsite = es.Ni_2p * n(m, :Ni_2p) + es.Ni_3d * n(m, :Ni_3d) + es.L_3d * n(m, :L_3d)
+(round(es.Ni_3d; digits = 3), H_onsite isa OperatorSum)
+```
+
 ## Angular-momentum operators
 
 The shell-keyed angular-momentum operators are available as Cartesian components and
@@ -121,18 +142,29 @@ H_zeeman = Bz * (2 * Sz(m, :Ni_3d) + Lz(m, :Ni_3d)) + Hz * Sz(m, :Ni_3d)
 H_zeeman isa OperatorSum
 ```
 
-### Single-particle basis transforms
+### Single-particle basis transforms and `onebody`
 
-MOADyna works internally in the spherical-harmonic ``|\ell m\sigma\rangle`` basis.
-[`to_real`](@ref) and [`to_jlmj`](@ref) return the per-shell single-particle change-of-basis
-matrices to the **real cubic harmonics** and to the **spin–orbit-coupled** ``|\ell, j, m_j\rangle``
-basis respectively — for reading or rotating single-particle operators and states into whichever
-basis a given analysis is natural in (real-cubic for crystal field, ``jj`` for strong spin–orbit).
+MOADyna works internally in the spherical-harmonic ``|\ell m\sigma\rangle`` basis
+(spin varying fastest: down, up). [`to_real`](@ref) and [`to_jlmj`](@ref) return
+unitary change-of-basis matrices to **real cubic harmonics** and to
+**spin–orbit-coupled** ``|\ell, j, m_j\rangle`` states, respectively.
+`to_real` accepts either a single shell or a list of shells and an `order`
+keyword (`nothing` for Questaal order, `:wannier90` for Wannier90's
+`(z², xz, yz, x²-y², xy)` order, or an explicit tuple of orbital symbols). Pair
+`to_real` with [`lift_spin`](@ref) and [`onebody`](@ref)`(h, m, shells; hermitian=true)`
+to inject any real-orbital DFT/Wannier Hamiltonian block into `m`:
 
 ```@example shells
-U_real = to_real(m, :Ni_3d)     # |ℓmσ⟩ → real cubic harmonics
-U_jmj  = to_jlmj(m, :Ni_3d)     # |ℓmσ⟩ → |j, m_j⟩
-(size(U_real), size(U_jmj))     # 10×10 for a d shell (5 orbitals × 2 spins)
+using LinearAlgebra: Diagonal
+
+U_real = to_real(m, :Ni_3d)                          # 10×10 Questaal cubic order
+U_w90  = to_real(m, [:Ni_3d, :L_3d]; order = :wannier90)  # 20×20 multi-shell block
+U_jmj  = to_jlmj(m, :Ni_3d)                          # 10×10 |j, m_j⟩
+
+h_real = Diagonal([0.6, -0.4, -0.4, 0.6, -0.4])      # d-orbital energies in Wannier90 order
+U_d    = to_real(m, :Ni_3d; order = :wannier90)
+H_1b   = onebody(U_d * lift_spin(h_real) * U_d', m, :Ni_3d; hermitian = true)
+(size(U_real), size(U_w90), size(U_jmj), H_1b isa OperatorSum)
 ```
 
 ## Electromagnetic transition operators
@@ -214,7 +246,7 @@ H_GS = coulomb(m, :Ni_3d; U = 0.0, F = (11.14, 6.87)) +
        0.081 * LS(m, :Ni_3d) +
        0.56  * Akm(m, :Ni_3d, :Oh, [0.6, -0.4])
 b  = basis(m, nshells(m, :Ni_3d) == 8, nshells(m, :Ni_2p) == 6, nshells(m, :L_3d) == 10)
-gs = eigen(assemble(compile(H_GS, b), b), b; n = 1)
+gs = eigen(H_GS, b; n = 1)
 round(gs.values[1]; digits = 4)
 ```
 

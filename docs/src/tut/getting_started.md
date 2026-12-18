@@ -70,8 +70,8 @@ builds the sparse `SparseMatrixCSC`, and `eigen` (the MOADyna extension, dispatc
 
 ```@example gs
 H_compiled = compile(H, hub_basis)
-H_sparse   = assemble(H_compiled, hub_basis)
-result     = eigen(H_sparse, hub_basis; n = 4)
+H_sparse   = assemble(H_compiled, hub_basis)   # or assemble(H, hub_basis) in one step
+result     = eigen(H_sparse, hub_basis; n = 4) # or eigen(H, hub_basis; n = 4) directly
 round.(result.values; digits = 4)
 ```
 

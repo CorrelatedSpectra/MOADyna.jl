@@ -92,7 +92,7 @@ basis_gs = basis(m,
     nshells(m, :Ni_2p) == 6,
     nshells(m, :Ni_3d) + nshells(m, :L_3d) == 18)
 
-gs = eigen(H_GS, basis_gs; n = 6)
+gs = eigen(H_GS, basis_gs; n = 12)
 Eg = gs.values[1]
 (sector_dim   = length(basis_gs),
  E_ground     = round(Eg; digits = 4),
@@ -165,19 +165,19 @@ T = dipole(m, :Ni_2p => :Ni_3d)                  # [T_x, T_y, T_z]
 
 basis_xas = basis(m, nshells(m, :Ni_2p) in 5:6, total(m) == 24)
 psi0      = embed(ψ0, basis_gs => basis_xas)
-H_XAS_sp  = assemble(compile(H_XAS, basis_xas), basis_xas)
+H_XAS_sp  = assemble(H_XAS, basis_xas)
 
-omega_grid = range(-12, 22; length = 501)        # energy relative to threshold (eV)
+omega_grid = range(-12, 22; length = 501)        # energy relative to configuration anchor (eV)
 spec = xas(H_XAS_sp, basis_xas, T, psi0;
            omega_grid = omega_grid, Gamma = 0.5, Eg = Eg, krylovdim = 200)
 
 # isotropic (polarisation-averaged) intensity
-Iiso = (-imag.(spec.tensor[1, 1, :]) .- imag.(spec.tensor[2, 2, :]) .- imag.(spec.tensor[3, 3, :])) ./ 3
+Iiso = (polarise(spec, [1, 0, 0]) .+ polarise(spec, [0, 1, 0]) .+ polarise(spec, [0, 0, 1])) ./ 3
 omega = collect(omega_grid)
 (L3_rel_eV = round(omega[argmax(Iiso)]; digits = 2),)
 ```
 
-The calculation gives energies **relative to threshold** — it does *not* predict the absolute
+The calculation gives energies **relative to the chosen configuration anchor** — it does *not* predict the absolute
 ``L_3`` edge energy. To compare with experiment we apply a single rigid shift that places the
 computed ``L_3`` maximum at the experimental ``L_3`` energy (``853.25`` eV, from Alders *et
 al.*, Phys. Rev. B **57**, 11623 (1998)). This shift is a fitted constant, **not** a predicted
@@ -221,7 +221,7 @@ which is exactly what an L-edge needs, since the ``L_2`` line is intrinsically b
 ``L_3`` (Coster–Kronig decay):
 
 ```@example nio
-iso(s) = (-imag.(s.tensor[1, 1, :]) .- imag.(s.tensor[2, 2, :]) .- imag.(s.tensor[3, 3, :])) ./ 3
+iso(s) = (polarise(s, [1, 0, 0]) .+ polarise(s, [0, 1, 0]) .+ polarise(s, [0, 0, 1])) ./ 3
 
 spec_sharp = re_broaden(spec; Γ = 0.2)                         # constant, sharper — no recompute
 spec_ck    = re_broaden_table(spec;                            # broaden L₂ (ω ≳ 13 eV) more
@@ -300,7 +300,7 @@ photon-energy scale as the XAS:
 ```@example nio
 H_int_sp   = H_XAS_sp
 H_final    = H_common + es_gs.Ni_3d * n(m, :Ni_3d) + es_gs.L_3d * n(m, :L_3d)
-H_final_sp = assemble(compile(H_final, basis_xas), basis_xas)
+H_final_sp = assemble(H_final, basis_xas)
 
 omega_in_grid  = range(-6.0, 0.0; length = 31)     # fine, across the L₃ resonance
 omega_out_grid = range(-0.3, 6.0; length = 241)    # energy loss
@@ -391,7 +391,7 @@ summed over them.
 # nIXS valence d→d: the 2p core stays full. AFM exchange field along the [112] easy axis.
 Hex    = 0.120                                    # exchange field along [112] (eV)
 H_nixs = H_GS + Hex * (Sx(m, :Ni_3d) + Sy(m, :Ni_3d) + 2 * Sz(m, :Ni_3d)) / sqrt(6)
-Hn_sp  = assemble(compile(H_nixs, basis_gs), basis_gs)
+Hn_sp  = assemble(H_nixs, basis_gs)
 gn     = eigen(Hn_sp, basis_gs; n = 3)            # the three ³A₂g partners
 nothing  # hide
 ```
@@ -501,51 +501,37 @@ temperature argument is `k_B·T`), and `xas` sums the per-state spectra with the
 An explicit `omega_grid` is required (each state's `Eg` shifts the auto-grid window), and the
 thermal result is grid-only (no `re_broaden`).
 
-Our ground eigenvectors `gs` live in the smaller no-core-hole basis `basis_gs`, so we first
-`embed` them into the XAS propagation basis and assemble an `Eigen` there. (If your initial
-states already live in the propagation basis you can pass the `Eigen` directly.)
-
-For NiO the ``{}^3A_{2g}`` ground triplet is isolated from the ``{}^3T_{2g}`` by the
-``\approx 0.96`` eV gap, so the spectrum is temperature-independent in any physical range. To
-make the machinery's effect *visible* we use a deliberately **unrealistically large**
-temperature, ``k_B T`` comparable to that gap (here ``T = 6000`` K, ``k_B T \approx 0.52`` eV)
-— this is purely illustrative, not a physical NiO temperature:
-
-Our Hamiltonian is in eV, so a Kelvin temperature converts with
-[`convert_energy`](@ref)`(Tkelvin, :K => :eV)` — `MOADyna.Units` provides this
-(`k_B` is exact, post-2019 SI), so we don't hard-code a Boltzmann constant.
+Pass `gs` (here containing the 3-state ``{}^3A_{2g}`` ground triplet plus all 9
+spin–orbit-split states of ``{}^3T_{2g}``) directly to [`xas`](@ref) with
+`initial_basis = basis_gs` and `temperature = convert_energy(Tkelvin, :K => :eV)`
+(from `MOADyna.Units`), together with an explicit `omega_grid`. Because NiO's
+``{}^3A_{2g} \to {}^3T_{2g}`` gap is ``\approx 0.96\text{ eV}``, ``300\text{ K}``
+stays entirely in the ground triplet; we compare against an illustrative
+``6000\text{ K}`` (``k_B T \approx 0.52\text{ eV}``) so thermal population of
+the 9-state ``{}^3T_{2g}`` manifold is visible on the plot:
 
 ```@example nio
-using LinearAlgebra: Eigen
-
-# Six lowest initial states embedded into the XAS basis → an Eigen there.
-ψs_xas  = reduce(hcat, [embed(gs.vectors[:, i], basis_gs => basis_xas) for i in 1:6])
-eig_xas = Eigen(gs.values[1:6], ψs_xas)
-
 xas_finite_T(Tkelvin) =
-    -imag.(xas(H_XAS_sp, basis_xas, T[1], eig_xas;
-               temperature = convert_energy(Tkelvin, :K => :eV), omega_grid = omega_grid,
+    -imag.(xas(H_XAS_sp, basis_xas, T[1], gs;
+               initial_basis = basis_gs,
+               temperature   = convert_energy(Tkelvin, :K => :eV),
+               omega_grid    = omega_grid,
                Gamma = 0.5, krylovdim = 200).tensor)
 
-σ_cold = xas_finite_T(300.0)      # essentially the ground-state spectrum
-σ_hot  = xas_finite_T(6000.0)     # unphysically hot — populates the ³T2g, illustrative only
+σ_cold = xas_finite_T(300.0)
+σ_hot  = xas_finite_T(6000.0)
 kT6000 = convert_energy(6000.0, :K => :eV)
-(weight_on_3T2g_at_6000K = round(sum(exp.(-(gs.values[4:6] .- gs.values[1]) ./ kT6000)) /
-                                 sum(exp.(-(gs.values[1:6] .- gs.values[1]) ./ kT6000)); digits = 3),)
+(weight_on_3T2g_at_6000K = round(sum(exp.(-(gs.values[4:12] .- gs.values[1]) ./ kT6000)) /
+                                 sum(exp.(-(gs.values[1:12] .- gs.values[1]) ./ kT6000)); digits = 3),)
 ```
 
 ```@example nio
 plt_T = plot(photon, σ_cold ./ maximum(σ_cold); label = "300 K", lw = 2,
              xlabel = "photon energy (eV)", ylabel = "XAS (normalised)",
-             title = "NiO L₂,₃ XAS vs temperature (illustrative)", xlims = (845, 880))
-plot!(plt_T, photon, σ_hot ./ maximum(σ_cold); label = "6000 K (illustrative)", lw = 1.5, ls = :dash)
+             title = "NiO L₂,₃ XAS vs temperature", xlims = (845, 880))
+plot!(plt_T, photon, σ_hot ./ maximum(σ_cold); label = "6000 K", lw = 1.5, ls = :dash)
 plt_T
 ```
-
-At 300 K only the ground triplet is populated, so ``\sigma_{300}`` is the ground-state
-spectrum; the unphysical 6000 K spreads weight onto the ``{}^3T_{2g}`` and changes the
-multiplet structure. The point is the *method*, not a physical temperature dependence — for
-NiO the latter is negligible below very high temperatures.
 
 ## Configuration-resolved partial spectrum
 
@@ -558,7 +544,7 @@ quantity.) `n(m, :Ni_3d)` is diagonal in the Fock basis, so the projection is a 
 
 ```@example nio
 using LinearAlgebra
-N3d_diag = real.(diag(assemble(compile(n(m, :Ni_3d), basis_gs), basis_gs)))
+N3d_diag = real.(diag(assemble(n(m, :Ni_3d), basis_gs)))
 ψ0_d8    = (round.(Int, N3d_diag) .== 8) .* ψ0          # d⁸ part of the ground state
 
 spec_total = xas(H_XAS_sp, basis_xas, T[1], embed(ψ0, basis_gs => basis_xas);

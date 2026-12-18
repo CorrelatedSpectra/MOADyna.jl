@@ -29,8 +29,8 @@ H = H_hop + H_int + H_chem
 
 println("Bose-Hubbard chain L=$L, Nmax=$Nmax, t=$t_hop, U=$U, μ=$μ")
 println("Number of distinct terms: ", length(H))
-println("\nFirst few terms:")
-for (i, term) in enumerate(H)
-    i > 6 && break
-    println("  ", term)
-end
+
+sector = basis(hilbert, n_boson(hilbert) == L)
+sys    = eigen(H, sector; n = 2)
+println("N_boson = $L sector states: $(length(sector))")
+println("Lowest 2 energies: ", round.(sys.values; digits = 6))

@@ -41,8 +41,12 @@ H = H_hop + H_U + H_ph + H_eph
 
 println("Hubbard-Holstein L=$L, Nmax_ph=$Nmax_phonon, t=$t_hop, U=$U, ω=$ω, g=$g")
 println("Number of distinct terms: ", length(H))
-println("First several terms:")
-for (i, term) in enumerate(H)
-    i > 8 && break
-    println("  ", term)
-end
+
+# Half-filled electrons with 1 spin-up and 2 spin-down (2*Sz = -1) plus full phonon cutoff
+sz_weights = repeat([1, -1], L)
+sector = basis(hilbert,
+               n_fermion(hilbert) == L,
+               WeightedParticleCount(electrons, sz_weights) == -1)
+sys = eigen(H, sector; n = 2)
+println("Sector states: $(length(sector))")
+println("Lowest 2 energies: ", round.(sys.values; digits = 6))

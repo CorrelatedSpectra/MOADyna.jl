@@ -53,10 +53,12 @@ for r in restrictions
     println("  ", r)
 end
 
-basis = EagerBasis(hilbert, restrictions...)
-println("\nSector basis: $(length(basis)) states")
+hub_basis = basis(hilbert, restrictions...)
+println("\nSector basis: $(length(hub_basis)) states")
 
-# Compile and assemble; hand H_sparse to KrylovKit / Arpack / dense eigen.
-H_compiled = compile(H, basis)
-H_sparse   = assemble(H_compiled, basis)
+# Assemble sparse Hamiltonian and solve for the lowest 4 states.
+H_sparse = assemble(H, hub_basis)
 println("Sparse Hamiltonian: $(size(H_sparse)), nnz = $(nnz(H_sparse))")
+
+sys = eigen(H_sparse, hub_basis; n = 4)
+println("Lowest 4 eigenvalues: ", round.(sys.values; digits = 6))

@@ -58,6 +58,24 @@ H = add_hc(H)                   # H + H†  (Hermitian hopping)
 length(H)
 ```
 
+## One-body matrices and spin inner products
+
+[`onebody`](@ref) converts any single-particle matrix ``h_{ab}`` into the
+second-quantized operator ``\sum_{a,b} h_{ab}\,\hat{c}^\dagger_a \hat{c}_b`` on
+an ordered list of `(site, mode)` pairs, a [`Hilbert`](@ref), or selected shells
+of a [`ShellModel`](@ref). For spin lattices, [`S`](@ref)`(site)` returns the
+3-tuple ``(\hat{S}_x, \hat{S}_y, \hat{S}_z)`` summed over spin projections, so
+Heisenberg couplings write directly with `LinearAlgebra.⋅`:
+
+```@example alg
+using LinearAlgebra: ⋅
+
+H_1b = onebody([0.5 -1.0; -1.0 -0.5], [(s, 1), (s, 2)])
+sp1, sp2 = SpinSite{1//2}(:J1), SpinSite{1//2}(:J2)
+H_heis = S(sp1) ⋅ S(sp2)
+(H_1b isa OperatorSum, H_heis isa OperatorSum)
+```
+
 ## Conserved quantities
 
 Particle-number and spin observables — [`n_fermion`](@ref), [`n_boson`](@ref),

@@ -9,9 +9,11 @@ end
 
 `MOADyna.Responses` is the foundational layer beneath all of [Spectroscopy](@ref): it
 represents a matrix-valued frequency response ``C_{ab}(\omega)`` and computes it from a
-sparse or matrix-free Hamiltonian with a block-Lanczos / continued-fraction kernel. Every spectrum in
-MOADyna — XAS, RIXS, ``\sigma(\omega)``, ``S(\mathbf q,\omega)`` — is a thin wrapper over the one constructor
-[`correlator`](@ref).
+sparse or matrix-free Hamiltonian with a block-Lanczos / continued-fraction kernel. Every spectrum in MOADyna wraps a shared Lanczos / continued-fraction kernel:
+core-level [`xas`](@ref) and [`rixs`](@ref) drive the Lanczos recurrences directly,
+while one-sided observables ([`optical_conductivity`](@ref),
+[`dynamical_structure_factor`](@ref)) and single-particle Green's functions build
+on [`correlator`](@ref).
 
 ## The response abstraction
 
@@ -24,60 +26,41 @@ three representations, related by exact (or controlled) conversions:
 - [`PoleResponse`](@ref) — the diagonalized `(pole, residue)` representation, from
   [`to_pole`](@ref). Useful for pole arithmetic and exact δ-resolved spectra.
 - [`GridResponse`](@ref) — the response evaluated on an explicit ω grid with a chosen
-  broadening, from [`to_grid`](@ref). This is what spectroscopy wrappers ultimately
-  return inside a `SpectraTensor`.
+  broadening, from [`to_grid`](@ref) (the array data that spectroscopy wrappers store
+  inside a [`SpectraTensor`](@ref)).
 
-[`GreensFunction`](@ref)`{T, R}` wraps any of these as a single-particle Green's function
-with the extra book-keeping (orbital labels, channel) needed for inv / Dyson / periodise
-operations (planned for later lattice releases).
+[`GreensFunction`](@ref)`{T, R}` retains particle-addition and particle-removal
+responses and combines them with canonical orbital indices. Orbital order is
+the order of the supplied operators; the wrapper does not store orbital labels.
 
 ## The `correlator` constructor
 
-[`correlator`](@ref)`(H, basis, As, Bs; Γ, …)` computes
-``C_{ab}(\omega) = \langle\psi| A_a^\dagger (\omega + E_0 - H + i\Gamma/2)^{-1} B_b |\psi\rangle`` for vectors `As`, `Bs` of
-[`OperatorSum`](@ref). The current public contract is **autocorrelator-only**: pass the
-*same* operator list as both arguments (`As === Bs`, identity not just equality); the
-diagonal `a = a` entries are the per-operator spectra and the off-diagonal `a ≠ b` entries
-are their cross-terms. (General cross-correlators with `As ≠ Bs` are deferred to a future release.)
+[`correlator`](@ref)`(H, basis, ops; Γ, …)` (or the 4-argument alias
+`correlator(H, basis, ops, ops; …)`) computes the autocorrelator matrix
+``C_{ab}(\omega) = \langle\psi| A_a^\dagger (\omega + E_0 - H + i\Gamma/2)^{-1} A_b |\psi\rangle``
+for a vector `ops` of [`OperatorSum`](@ref)s, where diagonal `a = b` entries are
+per-operator spectra and `a ≠ b` entries are coherent cross-terms.
 Channels select the physical process:
 
 | `channel` | meaning |
 |---|---|
-| `:neutral` (default) | the one-sided neutral autocorrelator building block in a single source block — ``S(\mathbf q,\omega)`` and the regular ``\sigma`` as the simple same-block cases; XAS/RIXS are sector-spanning workflows built on it via wrapper-managed embeddings. The full Kubo retarded ``\chi``/``\sigma`` (commutator weights) is deferred. |
-| `:addition` / `:removal` | the ``N\pm1`` single-particle Green's function (electron addition / removal). |
+| `:neutral` (default) | one-sided neutral autocorrelator ``C_{ab}(\omega)`` — the building block for XAS, RIXS, ``S(\mathbf q,\omega)``, and regular ``\sigma(\omega)``. For the two-sided retarded Kubo susceptibility (with commutator weights), see [`kubo_response`](@ref) in [Spectroscopy](@ref). |
+| `:addition` / `:removal` | raw charged responses from the supplied creation / annihilation operators, with the corresponding frequency sign. |
 | `:both` | the full ``G(\omega)`` assembled from both `N±1` blocks. |
 
 The ground state is computed internally (`state = :ground_state`) or supplied as
-`state = ψ₀` together with `Eg`. Broadening `Γ` is the Lorentzian FWHM. With `ω = nothing`
-(the default) the constructor returns a [`LanczosResponse`](@ref); pass an ω grid (or
-call [`to_grid`](@ref)) to evaluate.
+`state = ψ₀` together with `Eg`. Broadening `Γ` is the Lorentzian FWHM. By default
+(`form = :lanczos`) `correlator` returns a [`LanczosResponse`](@ref); pass
+`form = :grid` together with an `ω` grid (or call [`to_grid`](@ref)) to evaluate
+a [`GridResponse`](@ref), or `form = :pole` (or [`to_pole`](@ref)) for poles.
 
-The `threaded=:auto` keyword controls Hamiltonian multiplication and
-supported block full reorthogonalization, including nested response calculations.
-Products in any ground-state solve use the same control. `threaded=true`
-requests the row kernels on the available default Julia pool (possibly one worker);
-`threaded=false` keeps both serial. Automatic mode keeps small sparse products
-serial and preserves the constructor's threading choice for matrix-free actions.
-It uses a conservative per-block work floor for reorthogonalization.
-
-See [Matrix-free Calculations](@ref) for a response calculation without Hamiltonian
-assembly. Selecting a smaller response space is a separate operation, described
-under [Selecting a response space](@ref).
-
-Block reorthogonalization visits every stored block in order for two complete
-passes. Parallel row products use a small solve-local coefficient workspace;
-they preserve this order but can change floating-point summation. Wider or
-unsupported arithmetic stays serial. The scalar-specialized recurrence retains
-its existing reorthogonalization. The same control is available on
-`MOADyna.Responses.block_lanczos`; see [Multiplication threads](@ref)
-for Julia startup. Dense/custom Hamiltonian multiplication, basis assembly and
-BLAS thread settings remain independent.
-
-Single-source calculations on supported CPU matrices automatically use a
-scalar Lanczos recurrence with reusable work vectors. Multiple sources use
-block Lanczos. Both return the same response representations, so polarization
-contraction, re-broadening, and retained-basis RIXS calculations keep their
-existing interfaces. Custom operators retain the block multiplication path.
+Single-source calculations automatically dispatch to a scalar Lanczos recurrence
+(using real arithmetic whenever the Hamiltonian and source vector are real),
+while multi-source calculations run block Lanczos; both return a
+[`LanczosResponse`](@ref). The `threaded = :auto` keyword controls Hamiltonian
+products and block full reorthogonalization (see [Multiplication threads](@ref)).
+See [Matrix-free Calculations](@ref) for matrix-free response evaluation and
+[Selecting a response space](@ref) for residual-controlled basis selection.
 
 ```@example resp
 using MOADyna
@@ -88,14 +71,11 @@ h = Hilbert(x.name => x for x in s)
 H = -1.0 * sum(c'(s[1], σ) * c(s[2], σ) + c'(s[2], σ) * c(s[1], σ) for σ in 1:2) +
      4.0 * sum(n(s[i], 1) * n(s[i], 2) for i in 1:2)
 b   = basis(h, n_fermion(h) == 2)
-Hsp = assemble(compile(H, b), b)
+Hsp = assemble(H, b)
 
 # Neutral (same-sector) charge response of the staggered density.
-# (`correlator` is autocorrelator-only for now — pass the same operator list
-#  as both `As` and `Bs`; cross-correlators are deferred to a future release.)
-O   = (n(s[1], 1) + n(s[1], 2)) - (n(s[2], 1) + n(s[2], 2))
-ops = [O]
-G   = correlator(Hsp, b, ops, ops; Γ = 0.3)
+O = (n(s[1], 1) + n(s[1], 2)) - (n(s[2], 1) + n(s[2], 2))
+G = correlator(Hsp, b, [O]; Γ = 0.3)
 
 (G isa AbstractResponse, G isa LanczosResponse)
 ```
@@ -114,6 +94,12 @@ Ggrid = to_grid(G, range(0.0, 8.0; length = 100))  # evaluate on an ω grid
 
 A response round-trips to HDF5 with [`save_response`](@ref) / [`load_response`](@ref),
 preserving the representation and metadata.
+
+`to_pole(GF)` concatenates the canonical addition poles and transposed removal
+poles into a single [`PoleResponse`](@ref) without sorting or merging. Adding two
+`PoleResponse` objects with `+` sorts poles by energy and coalesces residues at
+identical pole energies, preserving closely spaced distinct poles and spectral
+moments.
 
 ## Selecting a response space
 
@@ -187,11 +173,12 @@ reference ground state must sit at the target filling (here a particle–hole-sy
 Ntot = sum(n(s[i], σ) for i in 1:2, σ in 1:2)
 bc   = basis(h, n_fermion(h) in 1:3)                 # spans N−1, N, N+1
 Hμsp = assemble(compile(H - μ * Ntot, bc), bc)
-cs   = [c(s[1], 1)]                                   # remove / add a ↑ electron on site a
+cs   = [c(s[1], 1)]                                   # remove a ↑ electron on site a
+csdag = [cdag(s[1], 1)]                               # add a ↑ electron on site a
 ωs   = range(-8, 8; length = 400)
 
-A_removal  = -imag.(to_grid(correlator(Hμsp, bc, cs, cs; Γ = 0.3, channel = :removal),  ωs).data) ./ π
-A_addition = -imag.(to_grid(correlator(Hμsp, bc, cs, cs; Γ = 0.3, channel = :addition), ωs).data) ./ π
+A_removal  = -imag.(to_grid(correlator(Hμsp, bc, cs; Γ = 0.3, channel = :removal),  ωs).data) ./ π
+A_addition = -imag.(to_grid(correlator(Hμsp, bc, csdag; Γ = 0.3, channel = :addition), ωs).data) ./ π
 (removal_peak  = round(ωs[argmax(vec(A_removal))];  digits = 2),   # lower Hubbard band (occupied)
  addition_peak = round(ωs[argmax(vec(A_addition))]; digits = 2))   # upper Hubbard band (empty)
 ```
@@ -200,12 +187,22 @@ The two peaks straddle the Fermi level (here at ``\mp 1.82``) — the lower and 
 bands separated by the Mott gap. `channel = :both` (with `addition_indices`/`removal_indices`)
 assembles the full ``G(\omega)`` as a [`GreensFunction`](@ref).
 
+For matrix GFs, the raw removal Gram response has the reversed orbital indices.
+`GreensFunction` evaluation and its conversions transpose that channel at the
+same frequency before addition. Supply matching orbital order in the two
+operator lists and keep both orbital axes when storing sampled GF channels.
+
 ## Finite temperature
 
 Passing `T` (with `k_B = 1`) replaces the single ground-state expectation by a
 Boltzmann-weighted average over the low-lying eigenstates. The truncation is
-degeneracy-complete (it never splits a degenerate multiplet), and a warning is emitted if
+degeneracy-complete (it never splits a degenerate multiplet), and when an
+extra state beyond the retained window is available (always fetched by the
+internal eigensolve, or supplied in `ensemble_energies`), a warning is emitted if
 the lowest excluded state still carries non-negligible weight — increase `N_states` to
-converge. This same-sector finite-`T` neutral average is what ``\sigma(\omega)`` and ``S(\mathbf q,\omega)`` use at finite
-temperature; the full Kubo retarded ``\chi``/``\sigma`` and finite-`T` charged-channel GF are deferred to a
-follow-on sub-phase.
+converge. Neutral responses can construct this ensemble from their input basis.
+For charged channels, supply `ensemble_states` and `ensemble_energies` explicitly,
+with the initial states embedded in the response basis. The existing fixed-N
+thermal average remains a fixed-N ensemble. A physical finite-temperature
+Matsubara GF requires the matching Gibbs ensemble across the charge sectors
+under ``H-\mu N``; the frequency-grid helper does not construct that ensemble.
