@@ -1,9 +1,9 @@
 using LinearAlgebra
-using MOADyna.Responses: cf_block
+using MOADyna.Responses: cf_block, _evaluate
 
 @testset "Scalar continued fractions" begin
     @testset "Complex couplings match a dense resolvent" begin
-        for T in (Float32, Float64)
+        @test all((Float32, Float64)) do T
             alpha = [fill(T(a), 1, 1) for a in (-1.2, 0.3, 2.1, 3.4)]
             beta = [fill(Complex{T}(b), 1, 1) for b in (0.4+0.7im, -0.2+0.3im, 0.6-0.1im)]
             h = diagm(Complex{T}[a[1, 1] for a in alpha])
@@ -13,11 +13,10 @@ using MOADyna.Responses: cf_block
             end
             z = Complex{T}(0.8, 0.25)
             actual = cf_block(alpha, beta, z)
-            @test size(actual) == (1, 1)
-            @test eltype(actual) === Complex{T}
-            @test actual[1, 1] ≈ inv(z*I-h)[1, 1] rtol=20eps(T)
-            # A final beta points beyond the represented tridiagonal and is ignored.
-            @test cf_block(alpha, [beta; [ones(Complex{T}, 2, 3)]], z) == actual
+            # A trailing coupling beyond the projected system has no effect.
+            size(actual) == (1, 1) && eltype(actual) === Complex{T} &&
+                isapprox(only(actual), inv(z*I-h)[1, 1]; rtol=20eps(T)) &&
+                cf_block(alpha, [beta; [ones(Complex{T}, 2, 3)]], z) == actual
         end
         @test cf_block([fill(2.0, 1, 1)], Matrix{Float64}[], 1+0.5im)[1, 1] == inv(-1+0.5im)
     end
@@ -46,5 +45,28 @@ using MOADyna.Responses: cf_block
         long_bytes = @allocated cf_block(alpha, beta, z)
         # Allow allocator/runtime variation, but no temporary matrix per step.
         @test long_bytes <= short_bytes + 4096
+
+        grid(zs) = MOADyna.Responses._cf_grid(alpha, beta, ones(1, 1), zs, identity, ComplexF64)
+        short, long = fill(z, 8), fill(z, 512)
+        grid(short)
+        overhead(zs) = (@allocated grid(zs)) - sizeof(zs)
+        @test overhead(long) <= overhead(short) + 4096
     end
+end
+
+@testset "Regular zeros and singular intermediate Schur blocks" begin
+    # G(z) = z/(z²-1). At z=0 the isolated tail has a pole, but G vanishes.
+    @test all((1, 2)) do b
+        unit = Matrix{Float64}(I, b, b)
+        α, β = [zero(unit), zero(unit)], [unit]
+        L = LanczosResponse(α, β, unit, 0.0, 0.0, 1, 1.0)
+        zs = [-0.5, 0.0, 0.5]
+        reference = stack(z -> (z / (z^2 - 1)) * unit, zs)
+        iszero(cf_block(α, β, 0.0)) && iszero(_evaluate(L, 0.0)) &&
+            _evaluate(L, zs) ≈ reference && to_grid(L, zs).data ≈ reference
+    end
+    # A singular interior block can also occur with an invertible last block.
+    α = [fill(a, 1, 1) for a in (3., 1., 1.)]
+    β = [ones(1, 1), ones(1, 1)]
+    @test norm(cf_block(α, β, 0.0)) < eps(Float64)
 end

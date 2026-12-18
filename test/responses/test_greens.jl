@@ -8,7 +8,7 @@ function _complex_fermion_fixture()
     b = basis(hilbert, n_fermion(hilbert) ∈ 0:2)
     h = ComplexF64[0 im; -im 0]
     hopping = im * cdag(s, 1) * c(s, 2) - im * cdag(s, 2) * c(s, 1)
-    H = assemble(compile(hopping, b), b)
+    H = assemble(hopping, b)
     F = eigen(Hermitian(Matrix(H)))
     ops = [c(s, 1), c(s, 2), cdag(s, 1), cdag(s, 2)]
     # The two nonzero eigenvalues belong to the one-particle sector.
@@ -17,7 +17,7 @@ function _complex_fermion_fixture()
 end
 
 function _complex_fermion_gf(f; Γ=0.0, kwargs...)
-    return correlator(f.H, f.b, f.ops, f.ops;
+    return correlator(f.H, f.b, f.ops;
         channel=:both, addition_indices=[3, 4], removal_indices=[1, 2], Γ,
         krylovdim=length(f.b), reorth=:full, tol=1e-13, deflate_tol=1e-13,
         kwargs...)
@@ -26,10 +26,10 @@ end
 @testset "Canonical complex-orbital Green function" begin
     f = _complex_fermion_fixture()
     gf = _complex_fermion_gf(f; state=f.states[1], Eg=f.energies[1])
-    for z in (0.3 + 0.2im, -1.4 + 0.1im, 2.0 + 0.5im)
-        @test gf(z) ≈ (z * I - f.h) \ I atol=1e-12
-        @test to_pole(gf)(z) ≈ gf(z) atol=1e-12
-    end
+    zs = (0.3 + 0.2im, -1.4 + 0.1im, 2.0 + 0.5im)
+    P = to_pole(gf)
+    @test maximum(norm(gf(z) - (z * I - f.h) \ I) for z in zs) < 1e-12
+    @test maximum(norm(P(z) - gf(z)) for z in zs) < 1e-12
     ωs, Γ = [-1.4, 0.3, 2.0], 0.2
     grid = to_grid(gf, ωs; Γ)
     @test all(grid(ω) ≈ ((ω + im*Γ/2)*I - f.h) \ I for ω in ωs)

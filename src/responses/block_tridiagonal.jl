@@ -1,16 +1,22 @@
 # Dense ragged-block assembly shared by response and spectroscopy conversions.
 # A trailing coupling lies outside the represented finite chain.
-function _build_T_K(α::Vector{<:AbstractMatrix}, β::Vector{<:AbstractMatrix},
-                    working_type=nothing)
+function _block_widths(α, β)
     K = length(α)
-    K >= 1 || throw(ArgumentError("_build_T_K: empty α stack"))
+    K >= 1 || throw(ArgumentError("empty α stack"))
     length(β) in (K-1, K) ||
-        throw(ArgumentError("_build_T_K: β stack length inconsistent with α"))
+        throw(ArgumentError("β stack length inconsistent with α"))
     sizes = size.(α, 1)
     all(size(a, 1) == size(a, 2) for a in α) ||
         throw(DimensionMismatch("Block diagonal matrices must be square"))
     all(size(β[k]) == (sizes[k+1], sizes[k]) for k in 1:K-1) ||
         throw(DimensionMismatch("Coupling block dimensions"))
+    return sizes
+end
+
+function _build_T_K(α::Vector{<:AbstractMatrix}, β::Vector{<:AbstractMatrix},
+                    working_type=nothing)
+    sizes = _block_widths(α, β)
+    K = length(α)
     offsets = cumsum(vcat(0, sizes))
     T = isnothing(working_type) ? eltype(α[1]) : working_type
     out = zeros(T, offsets[end], offsets[end])

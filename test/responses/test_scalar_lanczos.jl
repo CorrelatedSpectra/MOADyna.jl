@@ -3,8 +3,7 @@ using LinearAlgebra
 using SparseArrays
 using Random: MersenneTwister
 using MOADyna
-using MOADyna.Responses: block_lanczos, cf_block
-using MOADyna.Spectroscopy: _block_resolvent_action
+using MOADyna.Responses: block_lanczos, cf_block, _block_resolvent_action
 
 # Existing callers may provide matrix action without any vector interface.
 struct ScalarLanczosMatrixOnlyAction{T}
