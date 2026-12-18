@@ -1,33 +1,13 @@
 """
-    configuration_weights(psi, basis::AbstractBasis, m::ShellModel;
-                          group_by::Tuple{Vararg{Symbol}})
-        -> Vector{Pair{NamedTuple, Float64}}
+    configuration_weights(psi, basis, m; group_by)
+    configuration_weights(states, m; state=1, group_by)
 
-Bucket the basis states of `basis` by their per-shell fermion occupation and
-sum `|ψ_i|²` per bucket.
+Sum the weights `|ψᵢ|²` of determinants with the same occupations on the
+shells listed in `group_by`, a nonempty tuple of shell names. Return
+`occupations => weight` pairs in descending order of weight.
 
-Each basis state has a shell-resolved occupation tuple (one integer per
-shell in `group_by`). The function walks the basis, computes the occupation
-on every requested shell (by counting set bits in that shell's mode range
-inside the bit-packed state), and accumulates the weight `abs2(psi[i])`
-into a `Dict` keyed by the resulting `NamedTuple`. Buckets are returned
-sorted by total weight in descending order.
-
-# Arguments
-- `psi`      — coefficient vector with `length(psi) == length(basis)`.
-- `basis`    — the `AbstractBasis` `psi` is expanded over.
-- `m`        — `ShellModel` providing the shell→mode-range map.
-
-# Keyword arguments
-- `group_by` (**required**) — non-empty tuple of shell tags (subset of
-  `m.shells`) to bucket by.  There is no default; omitting this keyword
-  is a method-dispatch error.  Passing an empty tuple raises
-  `ArgumentError`.
-
-# Returns
-A `Vector{Pair{NamedTuple, Float64}}` sorted by weight descending. Each
-key is a `NamedTuple` whose field names are the shell tags in `group_by`
-and whose values are integer occupations.
+For an `Eigenstates` or `SelectedEigen` result, `state` selects an eigenvector
+by its one-based column index.
 
 # Example
 ```julia
@@ -39,6 +19,15 @@ configuration_weights(ψ, bas, m; group_by = (:Ni_3d, :L_3d))
 # e.g. [(Ni_3d=8, L_3d=10) => 0.93, (Ni_3d=9, L_3d=9) => 0.06, ...]
 ```
 """
+configuration_weights(sys::Union{Eigenstates,SelectedEigen}, m::ShellModel; kwargs...) =
+    configuration_weights(sys, sys.basis, m; kwargs...)
+
+function configuration_weights(sys::Union{Eigenstates,SelectedEigen}, basis::AbstractBasis,
+                               m::ShellModel; state::Int=1, group_by)
+    E = _eigenpairs(sys, basis)
+    return configuration_weights(view(E.vectors, :, state), basis, m; group_by)
+end
+
 function configuration_weights(psi::AbstractVector,
                                basis::AbstractBasis,
                                m::ShellModel;
@@ -48,25 +37,7 @@ function configuration_weights(psi::AbstractVector,
     length(psi) == length(basis) ||
         throw(DimensionMismatch(
             "configuration_weights: length(psi) = $(length(psi)) != length(basis) = $(length(basis))"))
-    for s in group_by
-        haskey(m.ranges, s) || throw(ArgumentError(
-            "configuration_weights: shell $(repr(s)) not in ShellModel " *
-            "(known shells: $(m.shells))"))
-    end
-
-    enc = encoding(basis)
-
-    # Pre-resolve the ModeEntry list for each requested shell. Each shell
-    # has length(range_of(m, s)) fermionic modes, labelled (1,)..(N,).
-    shell_entries = Vector{Vector{ModeEntry}}(undef, length(group_by))
-    for (k, s) in enumerate(group_by)
-        n_modes = length(m.ranges[s])
-        entries = Vector{ModeEntry}(undef, n_modes)
-        for i in 1:n_modes
-            entries[i] = enc.entries[(s, (i,))]
-        end
-        shell_entries[k] = entries
-    end
+    shell_entries = [_shell_entries(basis, m, s) for s in group_by]
 
     # Bucket dict: NamedTuple → Float64.
     NT = NamedTuple{group_by, NTuple{length(group_by), Int}}
@@ -75,8 +46,7 @@ function configuration_weights(psi::AbstractVector,
 
     occ_buf = Vector{Int}(undef, length(group_by))
     @inbounds for i in 1:n_states
-        ψ_i = psi[i]
-        weight = abs2(ψ_i)
+        weight = abs2(ComplexF64(psi[i]))
         weight == 0.0 && continue
         off = (i - 1) * basis.nwords + 1
         for k in eachindex(shell_entries)

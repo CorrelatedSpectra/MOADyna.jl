@@ -49,12 +49,6 @@ end
 
 function _same_encoding(a::EncodingMap, b::EncodingMap)
     a === b && return true
-    a.nwords == b.nwords && a.total_bits == b.total_bits &&
-        a.site_kind == b.site_kind && a.site_nbits == b.site_nbits &&
-        a.site_word_idx == b.site_word_idx && a.site_bit_offset == b.site_bit_offset &&
-        a.site_max_vals == b.site_max_vals && keys(a.entries) == keys(b.entries) || return false
-    return all(keys(a.entries)) do key
-        x, y = a.entries[key], b.entries[key]
-        all(name -> getfield(x, name) == getfield(y, name), fieldnames(ModeEntry))
-    end
+    return a.nwords == b.nwords && a.total_bits == b.total_bits &&
+           a.site_kind == b.site_kind && a.entries == b.entries
 end

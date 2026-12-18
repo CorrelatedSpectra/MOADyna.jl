@@ -50,14 +50,14 @@ length(b)
 
 [`compile`](@ref) resolves a symbolic operator against a basis (matching its sites and modes
 to their bit positions, and expanding `Sx`/`Sy` into `S+`/`S−`); [`assemble`](@ref) then
-builds the `SparseMatrixCSC`. Splitting the two lets you compile several operators (the
-Hamiltonian, observables, …) against one shared basis and assemble each separately, and
-supports the parallel sparse-assembly path.
+builds the `SparseMatrixCSC`. Passing an `OperatorSum` directly to `assemble(H, b)` compiles
+and assembles in one call; `assemble(T, bra, ket)` builds a rectangular sparse matrix between
+distinct conserved sectors.
 
 ```@example bas
 H  = -1.0 * sum(add_hc(cdag(sites[i], σ) * c(sites[i+1], σ)) for i in 1:3, σ in 1:2)
 Hc = compile(H, b)
-Hs = assemble(Hc, b)
+Hs = assemble(Hc, b)            # or directly: assemble(H, b)
 size(Hs)
 ```
 

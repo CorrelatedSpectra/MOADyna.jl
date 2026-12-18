@@ -13,25 +13,30 @@
 # AND nnz fits Int32, else Int. Int32 halves index storage in colptr and rowval;
 # the numerical nzval element type is unchanged.
 
+function _projection_plan(A, bra, ket)
+    _same_encoding(bra.encoding, ket.encoding) || throw(ArgumentError(
+        "source and destination bases must have identical site and mode encodings"))
+    H = A isa OperatorSum ? compile(A, ket) : A
+    H.basis_id == basis_id(ket) || throw(ArgumentError(
+        "compiled operator does not belong to the source basis"))
+    return H
+end
+
 """
-    assemble(H::CompiledHamiltonian{T}, basis::EagerBasis) -> SparseMatrixCSC{T,<:Integer}
+    assemble(A, basis) -> SparseMatrixCSC
+    assemble(A, bra, ket) -> SparseMatrixCSC
 
-Build the sparse-matrix form Hamiltonian. Convention:
-
-    H ψ  →  result[i] = Σⱼ H[i,j] ψ[j]
-
-so column `j` is "starting state index", row `i` is "outgoing state index".
-
-The integer index type is `Int32` when the basis size and the resulting
-nnz both fit in `Int32` (saves ~50% on `colptr`/`rowval` memory),
-otherwise `Int`.
+Build the sparse matrix of `A` with rows in `bra` and columns in `ket`.
+The two bases may have different restrictions but must share a mode
+encoding. Supply an `OperatorSum` or a [`CompiledHamiltonian`](@ref)
+compiled against `ket`. The one-basis form uses the same basis on both sides.
 """
-function assemble(H::CompiledHamiltonian{T}, basis::EagerBasis) where {T}
-    H.basis_id == basis.basis_id ||
-        throw(ArgumentError("CompiledHamiltonian was compiled against a different " *
-                            "basis (got id $(H.basis_id), basis id $(basis.basis_id))."))
+assemble(A::Union{OperatorSum,CompiledHamiltonian}, basis::EagerBasis) =
+    assemble(A, basis, basis)
 
-    return _assemble_projected(H, basis, _StateIndex(basis))
+function assemble(A::Union{OperatorSum,CompiledHamiltonian}, bra::EagerBasis, ket::EagerBasis)
+    H = _projection_plan(A, bra, ket)
+    return _assemble_projected(H, ket, _StateIndex(bra))
 end
 
 function _assemble_projected(H, basis, index)

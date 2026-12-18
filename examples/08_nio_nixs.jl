@@ -56,7 +56,7 @@ H = coulomb(m, :Ni_3d; U = Udd, F = (F2dd, F4dd)) +
 
 # 18 electrons shared between Ni 3d and the bath (d⁸ + d⁹L̲ + d¹⁰L̲²).
 basis_gs = basis(m, nshells(m, :Ni_3d) + nshells(m, :L_3d) == 18)
-H_sp = assemble(compile(H, basis_gs), basis_gs)
+H_sp = assemble(H, basis_gs)
 @info "NiO ligand-field basis" states = length(basis_gs)
 
 gs = eigen(H_sp, basis_gs; n = 3)               # the three ³A₂g partners

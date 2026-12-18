@@ -14,7 +14,7 @@ using PrecompileTools: @compile_workload
         if complex_case
             H += 0.07im*(cdag(site,1)*c(site,3)-cdag(site,3)*c(site,1))
         end
-        for action in (assemble(compile(H,b),b), matrixfree(H,b;threaded=false))
+        for action in (assemble(H, b), matrixfree(H, b; threaded=false))
             eigen(action,b;n=1,threaded=false)
             gs = eigen(action,b;n=1,dense_below=0,krylovdim=6,threaded=true)
             psi, eg = gs.vectors[:,1], gs.values[1]

@@ -1,11 +1,10 @@
 """
     Eigenstates
 
-Eigenstates returned by `eigen(H, hilbert; restrictions, ...)`. `values` and
-`vectors` expose the usual eigenvalues and eigenvectors; vector rows refer to
-`basis`. `backend` records the operator representation. `selection` contains
-[`SelectedEigen`](@ref) diagnostics for an adaptive solve and is `nothing`
-otherwise. `eigen` gives the underlying `LinearAlgebra.Eigen`.
+Eigenvalues and eigenvectors together with the basis used for the solve.
+`values` and `vectors` refer to the underlying `eigen` result. `backend`
+records the operator representation. Adaptive solves also return
+[`SelectedEigen`](@ref) diagnostics in `selection`.
 """
 struct Eigenstates{E<:LinearAlgebra.Eigen,S<:Union{Nothing,SelectedEigen}}
     basis::EagerBasis
@@ -24,41 +23,28 @@ Base.propertynames(::Eigenstates, private::Bool=false) =
 
 """
     eigen(H, hilbert::Hilbert; restrictions, backend=:sparse, adaptive=false,
-          n=1, tol=1e-10, kwargs...) -> Eigenstates
+          n=1, tol=nothing, kwargs...) -> Eigenstates
     eigen(H, model::ShellModel; restrictions, kwargs...) -> Eigenstates
 
-Construct a basis and solve for eigenstates, retaining their basis in the result.
-`restrictions` defines the allowed occupations of each basis state; pass a single
-restriction, a tuple/vector, or `nothing` for the unrestricted Hilbert space.
-The default constructs the complete restricted basis and uses sparse storage.
-`backend=:matrixfree` avoids storing matrix entries.
+Construct a basis and return the eigenpairs with their basis. Specify
+`restrictions` as a single restriction, a tuple or vector of restrictions,
+or `nothing` for the whole Hilbert space. The default uses the complete
+restricted basis. Set `backend=:matrixfree` to avoid storing matrix entries.
 
-With `adaptive=true`, start with a small basis and enlarge it using
-[`selected_eigen`](@ref). `tol` bounds the full allowed-space residual, including
-omitted states. `which=:SR` is required. The default seed samples `krylovdim`
-allowed states (or all of a smaller sector), without enumerating the full basis.
-`seed_size` changes this count, `rng` changes the reproducible sampling sequence,
-and `seed` supplies an explicit basis instead. Counting allowed configurations
-can itself be costly for complicated overlapping restrictions. `seed_max_work`
-limits counting/unranking calls (default `100_000`); exceeding it raises an
-`ArgumentError` requesting an explicit seed or a larger budget. An explicit seed
-bypasses counting. Automatic sampling cannot guarantee coverage of disconnected
-sectors or discovery of the global ground state. Check stability under seed
-enlargement and use physical symmetry sectors when available.
+With `adaptive=true`, [`selected_eigen`](@ref) enlarges a seed basis until
+the full residual norm is at most `tol`. This requires `which=:SR`. Supply
+a `seed` basis or sample `seed_size` allowed states (default `krylovdim`).
+`rng` controls sampling and `seed_max_work=100_000` limits the work spent
+counting configurations. Check that the seed reaches the sectors of interest.
 
-Adaptive resource controls are `max_states` (retained states), `max_candidates`
-(generated states, defaults to `max_states`), and `selection_maxiter=50` (basis
-enlargements). State/candidate limits are unset by default; set them to bound
-memory use. Hitting a limit raises [`SelectionConvergenceError`](@ref).
-`maxiter=300` always controls the inner eigensolver. `krylovdim`, `degen_tol`,
-`dense_below`, and `threaded` have the same meaning as in `eigen(H, basis)`.
-`x0` is available only for a fixed basis; adaptive solves reuse their preceding
-eigenvectors automatically. Ground-state selection does not converge a response
-space: spectroscopy requires its own physical sectors and accuracy checks.
+`max_states` and `max_candidates` bound retained and generated states.
+`selection_maxiter=50` limits outer iterations and `maxiter=300` controls
+the inner solver. Use `x0` only for a fixed basis. The default tolerance
+and other solver options follow `eigen(H, basis)`.
 """
 function LinearAlgebra.eigen(H::OperatorSum, h::Hilbert;
                              restrictions, backend::Symbol=:sparse, adaptive::Bool=false,
-                             n::Int=1, which::Symbol=:SR, tol::Real=1e-10,
+                             n::Int=1, which::Symbol=:SR, tol::Union{Nothing,Real}=nothing,
                              degen_tol::Real=1e-8, maxiter::Int=300,
                              krylovdim::Int=max(20, 2n + 10), dense_below::Int=1024,
                              x0=nothing, threaded=:auto,
@@ -71,9 +57,7 @@ function LinearAlgebra.eigen(H::OperatorSum, h::Hilbert;
                              selection_maxiter::Union{Nothing,Int}=nothing)
     backend in (:sparse, :matrixfree) ||
         throw(ArgumentError("backend must be :sparse or :matrixfree"))
-    _validate_threading(threaded)
-    n > 0 || throw(ArgumentError("n must be positive"))
-    isfinite(tol) && tol > 0 || throw(ArgumentError("tol must be finite and positive"))
+    _validate_eigen_options(n, which, tol, degen_tol, maxiter, krylovdim, threaded)
     rs = _restriction_list(restrictions)
     if !adaptive
         all(isnothing, (seed, seed_size, rng, seed_max_work, max_states,
@@ -100,8 +84,9 @@ function LinearAlgebra.eigen(H::OperatorSum, h::Hilbert;
         _same_encoding(EncodingMap(h), seed.encoding) ||
             throw(ArgumentError("seed must use the supplied Hilbert space"))
     end
+    tolerance = tol === nothing ? _default_eigen_tol(eltype(H)) : tol
     selected = selected_eigen(H, seed; restrictions=rs, backend, n,
-                              residual_tol=tol, max_states=limit,
+                              residual_tol=tolerance, max_states=limit,
                               max_candidates=candidates, maxiter=something(selection_maxiter, 50),
                               eig_maxiter=maxiter, krylovdim, degen_tol, dense_below, threaded)
     return Eigenstates(selected.basis, selected.eigen, backend, selected)

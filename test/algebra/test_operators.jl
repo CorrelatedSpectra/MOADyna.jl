@@ -1,41 +1,16 @@
-@testset "operators (constructors)" begin
+using LinearAlgebra: ⋅
 
-    @testset "fermionic" begin
-        s = FermionSite{2}(:s)
-        @test c(s, 1) isa OperatorSum
-        @test cdag(s, 2) isa OperatorSum
-        @test length(c(s, 1)) == 1
-        @test length(cdag(s, 2)) == 1
+@testset "Operator constructors" begin
+    f, p = FermionSite{2}(:f), BosonSite{5}(:p)
+    a, d = SpinSite{1//2}(:a), SpinSite{1//2}(:d)
+    ops = (c(f, 1), cdag(f, 2), n(f, 1), b(p), bdag(p), n_b(p),
+           Sx(a, 1//2), Sy(a, -1//2), Sz(a, 1//2), Splus(a, -1//2), Sminus(a, 1//2))
+    @test all(op isa OperatorSum && length(op) == 1 for op in ops)
+    @test n(f) == n(f, 1) + n(f, 2)
+    @test c(f, 1) == c(f, (1,))
+    @test S(a) isa NTuple{3,OperatorSum}
 
-        # n returns a Sum
-        @test n(s, 1) isa OperatorSum
-        @test n(s) isa OperatorSum  # total
-    end
-
-    @testset "bosonic" begin
-        site = BosonSite{5}(:b)
-        @test b(site) isa OperatorSum
-        @test bdag(site) isa OperatorSum
-        @test n_b(site) isa OperatorSum
-    end
-
-    @testset "spin" begin
-        site = SpinSite{1//2}(:sp)
-        @test Sx(site, 1//2) isa OperatorSum
-        @test Sy(site, -1//2) isa OperatorSum
-        @test Sz(site, 1//2) isa OperatorSum
-        @test Splus(site, 1//2) isa OperatorSum
-        @test Sminus(site, 1//2) isa OperatorSum
-
-        # Bundle returns a tuple of three OperatorSums
-        bundle = S(site)
-        @test bundle isa Tuple{OperatorSum, OperatorSum, OperatorSum}
-        @test length(bundle) == 3
-    end
-
-    @testset "label normalization in constructors" begin
-        s = FermionSite{2}(:s)
-        # Both equivalent label forms produce equal operators
-        @test c(s, 1) == c(s, (1,))
-    end
+    # Spin-½ Heisenberg dimer, with a singlet and a triplet.
+    sector = basis(Hilbert(:a => a, :d => d))
+    @test eigen(S(a) ⋅ S(d), sector; n=4).values ≈ [-0.75, 0.25, 0.25, 0.25]
 end

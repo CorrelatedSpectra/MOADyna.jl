@@ -14,9 +14,8 @@ and single-particle Green's functions — all within a single package.
     using Pkg
     Pkg.add("MOADyna")
     ```
-    Development and CI use the latest stable Julia, currently 1.13. Julia
-    1.10–1.12 are expected to work, but are not covered by CI.
-    See the [Changelog](@ref) for what's new.
+    Requires Julia 1.10 or newer; CI tests the latest stable release.
+    See the [Changelog](@ref) for release notes.
 
 !!! tip "Precompilation and first-use time"
     Julia precompiles packages after installation or updates and caches compiled
@@ -115,6 +114,7 @@ Pages = [
     "man/responses.md",
     "man/spectroscopy.md",
     "man/multiplets.md",
+    "man/tightbinding.md",
     "man/pointgroups.md",
     "man/atomic.md",
 ]
@@ -149,6 +149,7 @@ Pages = [
     "lib/quantyio.md",
     "lib/diagnostics.md",
     "lib/units.md",
+    "lib/gradients.md",
     "lib/index_page.md",
 ]
 Depth = 1
@@ -170,15 +171,14 @@ Depth = 2
 
 MOADyna is one package of submodules in two groups: a **calculation pipeline** that
 carries a model from operators to a spectrum, and **model construction tools** that
-builds the operators and parameters the pipeline consumes (plus small utilities).
+build the operators and parameters the pipeline consumes (plus small utilities).
 
 - **Pipeline:** [Operator Algebra](@ref) → [Hilbert Spaces & Bases](@ref) →
   [Exact Diagonalization](@ref) → [Responses](@ref) → [Spectroscopy](@ref).
-- **Toolkit:** [Multiplets & Standard Operators](@ref), [Point Groups](@ref),
-  [Atomic Parameters](@ref),
-  [TightBinding](@ref), and
-  [energy-unit conversions](@ref MOADyna.Units).
-- **Utilities:** diagnostics for ground-state inspection and shared HDF5 I/O.
+- **Toolkit:** [Multiplets & Standard Operators](@ref), [Tight-binding & Wannier90](@ref),
+  [Point Groups](@ref), [Atomic Parameters](@ref), and [Gradients](@ref).
+- **Utilities:** [Diagnostics](@ref) for eigenstate analysis, [Text import](@ref),
+  [Units](@ref) for energy conversions, and HDF5 I/O.
 
 The [Introduction](@ref) walks through this organisation in full.
 

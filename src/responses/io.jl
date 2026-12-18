@@ -43,9 +43,6 @@
 #   /addition/         sub-group with type_tag + fields (if populated)
 #   /removal/          sub-group with type_tag + fields (if populated)
 #
-# Note: this does NOT touch SpectraTensor's on-disk format (which keeps
-# its own _IO_FORMAT_VERSION and lives in src/spectroscopy/io.jl).
-
 const _RESPONSES_IO_FORMAT_VERSION = "2"
 const _RESPONSES_IO_FORMAT_VERSIONS_SUPPORTED = ("1", "2")
 
@@ -56,18 +53,31 @@ const _RESPONSES_IO_FORMAT_VERSIONS_SUPPORTED = ("1", "2")
 """
     save_response(file::AbstractString, R::AbstractResponse)
 
-Save any `AbstractResponse` to an HDF5 file. The concrete type is
+Save a Lanczos, pole, grid or Green function response with real or complex
+32- or 64-bit floating-point coefficients to HDF5. The concrete type is
 recorded in the `/type_tag` attribute; `load_response` uses it to
 dispatch the correct loader.
 
 Round-trips with [`load_response`](@ref).
 """
 function save_response(file::AbstractString, R::AbstractResponse)
+    _check_serializable(R)
     HDF5.h5open(file, "w") do f
         HDF5.attributes(f)["version"]  = _RESPONSES_IO_FORMAT_VERSION
         _write_response(f, R)
     end
     return file
+end
+
+function _check_serializable(R::AbstractResponse)
+    if R isa GreensFunction
+        isnothing(R.addition) || _check_serializable(R.addition)
+        isnothing(R.removal) || _check_serializable(R.removal)
+    elseif !(R isa Union{LanczosResponse,PoleResponse,GridResponse})
+        throw(ArgumentError("save_response does not support $(typeof(R)), sample it with to_grid first"))
+    elseif !(eltype(R) in (Float32, Float64, ComplexF32, ComplexF64))
+        throw(ArgumentError("unsupported response coefficient type $(eltype(R))"))
+    end
 end
 
 # Write a response into an open HDF5 group (reused for GreensFunction channels)
@@ -77,15 +87,15 @@ function _write_response(grp, R::LanczosResponse{T}) where {T}
 
     α_grp = HDF5.create_group(grp, "alpha")
     for (k, ak) in enumerate(R.α)
-        α_grp["block_$(k)"] = _to_hdf5_array(ak)
+        α_grp["block_$(k)"] = ak
     end
 
     β_grp = HDF5.create_group(grp, "beta")
     for (k, bk) in enumerate(R.β)
-        β_grp["block_$(k)"] = _to_hdf5_array(bk)
+        β_grp["block_$(k)"] = bk
     end
 
-    grp["R"]     = _to_hdf5_array(R.R)
+    grp["R"]     = R.R
     grp["Eg"]    = R.Eg
     grp["Gamma"] = R.Γ
     grp["sign"]  = R.sign
@@ -104,14 +114,14 @@ function _write_response(grp, P::PoleResponse{T}) where {T}
     HDF5.attributes(grp)["type_tag"] = "PoleResponse"
     HDF5.attributes(grp)["eltype"]   = string(T)
 
-    grp["a0"]    = _to_hdf5_array(P.a0)
+    grp["a0"]    = P.a0
     grp["poles"] = Vector{Float64}(P.poles)
     grp["Eg"]    = P.Eg
     grp["Gamma"] = P.Γ
 
     res_grp = HDF5.create_group(grp, "residues")
     for (n, rn) in enumerate(P.residues)
-        res_grp["res_$(n)"] = _to_hdf5_array(rn)
+        res_grp["res_$(n)"] = rn
     end
 end
 
@@ -119,7 +129,7 @@ function _write_response(grp, G::GridResponse{T, N}) where {T, N}
     HDF5.attributes(grp)["type_tag"] = "GridResponse"
     HDF5.attributes(grp)["eltype"]   = string(T)
 
-    grp["data"]  = _to_hdf5_array(G.data)
+    grp["data"]  = G.data
     grp["omega"] = Vector{Float64}(G.ω)
     grp["Eg"]    = G.Eg
     grp["Gamma"] = G.Γ
@@ -189,14 +199,14 @@ function _load_lanczos(grp, version::AbstractString = _RESPONSES_IO_FORMAT_VERSI
     sign    = Int(read(grp["sign"]))
     pf_re   = read(grp["prefactor_re"])
     pf_im   = read(grp["prefactor_im"])
-    R_mat   = T.(_from_hdf5_array(read(grp["R"])))
+    R_mat   = T.(read(grp["R"]))
 
     # Load α blocks
     α_grp   = grp["alpha"]
     n_α     = length(α_grp)
     α_vec   = Vector{Matrix{T}}(undef, n_α)
     for k in 1:n_α
-        α_vec[k] = T.(_from_hdf5_array(read(α_grp["block_$(k)"])))
+        α_vec[k] = T.(read(α_grp["block_$(k)"]))
     end
 
     # Load β blocks
@@ -204,7 +214,7 @@ function _load_lanczos(grp, version::AbstractString = _RESPONSES_IO_FORMAT_VERSI
     n_β     = length(β_grp)
     β_vec   = Vector{Matrix{T}}(undef, n_β)
     for k in 1:n_β
-        β_vec[k] = T.(_from_hdf5_array(read(β_grp["block_$(k)"])))
+        β_vec[k] = T.(read(β_grp["block_$(k)"]))
     end
 
     # Reconstruct prefactor in type T
@@ -214,15 +224,8 @@ function _load_lanczos(grp, version::AbstractString = _RESPONSES_IO_FORMAT_VERSI
         T(pf_re)
     end
 
-    # converged flag added in format version "2"; default to true when
-    # loading version "1" (back-compat: the field didn't exist, so we
-    # cannot recover the underlying flag — assume the recurrence
-    # completed successfully, matching the v0.1 default).
-    converged = if version == "1"
-        true
-    else
-        Int(read(grp["converged"])) != 0
-    end
+    # The original format omitted the convergence flag.
+    converged = version == "1" || !iszero(read(grp["converged"]))
 
     return LanczosResponse{T}(α_vec, β_vec, R_mat, Float64(Eg), Float64(Γ),
                                sign, prefactor, converged)
@@ -233,14 +236,14 @@ function _load_pole(grp)
     T        = _parse_eltype(T_str)
     Eg       = read(grp["Eg"])
     Γ        = read(grp["Gamma"])
-    a0       = T.(_from_hdf5_array(read(grp["a0"])))
+    a0       = T.(read(grp["a0"]))
     poles    = Float64.(read(grp["poles"]))
 
     res_grp  = grp["residues"]
     n_res    = length(res_grp)
     residues = Vector{Matrix{T}}(undef, n_res)
     for n in 1:n_res
-        residues[n] = T.(_from_hdf5_array(read(res_grp["res_$(n)"])))
+        residues[n] = T.(read(res_grp["res_$(n)"]))
     end
 
     return PoleResponse{T}(a0, poles, residues, Float64(Eg), Float64(Γ))
@@ -251,7 +254,7 @@ function _load_grid(grp)
     T      = _parse_eltype(T_str)
     Eg     = read(grp["Eg"])
     Γ      = read(grp["Gamma"])
-    data   = T.(_from_hdf5_array(read(grp["data"])))
+    data   = T.(read(grp["data"]))
     ω      = Float64.(read(grp["omega"]))
     N      = ndims(data)
     return GridResponse{T, N}(data, ω, Float64(Eg), Float64(Γ))
@@ -264,32 +267,12 @@ function _load_greens(grp, version::AbstractString = _RESPONSES_IO_FORMAT_VERSIO
     addition = has_addition ? _read_response(grp["addition"], version) : nothing
     removal  = has_removal  ? _read_response(grp["removal"],  version) : nothing
 
-    R2 = if !isnothing(addition)
-        typeof(addition)
-    else
-        typeof(removal)
-    end
-    T2 = eltype(R2)
-    return GreensFunction{T2, R2}(
-        isnothing(addition) ? nothing : addition,
-        isnothing(removal)  ? nothing : removal
-    )
+    return GreensFunction(addition, removal)
 end
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-# HDF5.jl natively supports Complex arrays (reads/writes as compound type
-# with :r/:i fields). We just collect to a dense array before writing.
-
-function _to_hdf5_array(A::AbstractArray)
-    return collect(A)
-end
-
-function _from_hdf5_array(A::AbstractArray)
-    return A
-end
 
 # Parse the eltype string back to a Julia type
 function _parse_eltype(s::AbstractString)

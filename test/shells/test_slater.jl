@@ -74,7 +74,7 @@ using LinearAlgebra: eigvals, tr
     end
 
     # ----------------------------------------------------------------
-    # Two-shell Slater Coulomb (Plan 2 Task 13)
+    # Two-shell Slater Coulomb
     # ----------------------------------------------------------------
     @testset "F^0 inter correction (3j-derived, exchange-only)" begin
         # p–d (ℓ=1, ℓ'=2): k=1 → 1/15; k=3 → 3/70.
@@ -192,8 +192,17 @@ using LinearAlgebra: eigvals, tr
         @test coulomb(m, :Ni_3d; U = 7.3, F = p.Fdd) ==
               coulomb(m, :Ni_3d; U = 7.3, F = Tuple(p.Fdd))
 
-        # Out-of-rank-order keys are rejected rather than silently mis-assigned:
-        # F is rank-positional, so (F4, F2) would put F^4 where F^2 belongs.
+        # Named integrals may skip ranks but must stay in ascending order.
+        @test coulomb(m, :Ni_3d; U=7.3, F=(F4=6.87,)) ==
+              coulomb(m, :Ni_3d; U=7.3, F=(0.0, 6.87))
+        @test coulomb(m, :Ni_2p, :Ni_3d; U=8.5, G=(G3=3.29,)) ==
+              coulomb(m, :Ni_2p, :Ni_3d; U=8.5, G=(0.0, 3.29))
+        @test_throws ArgumentError coulomb(m, :Ni_3d; U=1, F=(F0=1.0,))
+        @test_throws ArgumentError coulomb(m, :Ni_3d; U=1, F=(1, 2, 3))
+        @test_throws ArgumentError coulomb(m, :Ni_2p, :Ni_3d; U=1, G=(G2=2.0,))
+        @test_throws ArgumentError coulomb(m, :Ni_3d; U=Inf, F=())
+        @test_throws ArgumentError coulomb(m, :Ni_3d; U=1, F=(NaN,))
+        @test_throws ArgumentError coulomb(m, :Ni_2p, :Ni_3d; U=1, G=p.Gpd)
         @test_throws ArgumentError coulomb(m, :Ni_3d; U = 7.3,
                                            F = (F4 = 6.87, F2 = 11.14))
 
@@ -201,5 +210,14 @@ using LinearAlgebra: eigvals, tr
         @test_throws ArgumentError coulomb(m, :Ni_3d; U = 7.3, F = (a = 1.0, b = 2.0))
         @test_throws ArgumentError coulomb(m, :Ni_2p, :Ni_3d; U = 8.5,
                                            G = (G3 = 2.88, G1 = 5.07))
+    end
+
+    @testset "Equal angular momenta allow exchange at rank zero" begin
+        m = ShellModel(:A_2p, :B_3p)
+        H = coulomb(m, :A_2p, :B_3p; U=0, G=(G0=1.0,))
+        @test H == coulomb(m, :A_2p, :B_3p; U=0, G=(1.0,))
+        b = basis(m, nshells(m, :A_2p) == 1, nshells(m, :B_3p) == 1)
+        M = assemble(H, b)
+        @test abs(tr(M)) < 1e-12 && M[1,1] ≈ -5/6
     end
 end

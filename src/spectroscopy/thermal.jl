@@ -1,117 +1,59 @@
-# =====================================================================
-# Finite-temperature core-level spectra (XAS / RIXS / fluorescence yield)
-# =====================================================================
-#
-# Boltzmann ensemble average over thermally populated INITIAL states:
-#
-#     A_T(ω) = Σ_m ρ_m A_m(ω),   ρ_m = e^{-βE_m} / Z,
-#
-# where each A_m(ω) is the spectrum computed from initial state |m⟩ referenced
-# to its own E_m. The initial ensemble is supplied as a `LinearAlgebra.Eigen`
-# on the initial-state basis. Prebuilt rectangular transitions can map these
-# vectors into a separate propagation basis. Ensemble weights and complete
-# degenerate clusters are handled by `Responses._boltzmann_ensemble`.
-#
-# Design notes:
-#  - Thermal wrappers REQUIRE an explicit ω grid: per-state `:auto` windows differ
-#    (each state's Eg = E_m shifts the pole window) and `weighted_sum` needs
-#    identical grids.
-#  - Output is grid-only: `weighted_sum` drops `chunks`, so `re_broaden` is
-#    unavailable on a thermal spectrum (same as `average`).
-#  - The combined result is relabelled with `Eg = E₀` and carries
-#    `:temperature`, `:ensemble_energies`, `:ensemble_weights`, `:N_kept`.
+# Only an explicit state list contributes a state axis. Thermal states
+# instead carry separate energy references and are summed after propagation.
+function _initial_states(input, Eg, temperature, T, N_states, degen_tol, grids...)
+    temp = _resolve_pair(temperature, T; default=nothing, name="temperature")
+    if temp !== nothing
+        temp isa Real || throw(ArgumentError("temperature must be real"))
+        input isa LinearAlgebra.Eigen && Eg === nothing ||
+            throw(ArgumentError("temperature requires an eigensystem without an explicit Eg"))
+        any(g -> g === :auto, grids) && throw(ArgumentError("thermal spectra require explicit frequency grids"))
+        tol = something(degen_tol, Responses._DEFAULT_DEGEN_TOL)
+        states, energies, weights, E0 = Responses._boltzmann_ensemble(
+            input.values, input.vectors, temp, N_states, tol)
+        ensemble = (; temperature=temp, energies, weights)
+        return (; states, Eg=E0, list=false, ensemble)
+    end
+    N_states === nothing && degen_tol === nothing ||
+        throw(ArgumentError("N_states and degen_tol require temperature"))
+    if input isa LinearAlgebra.Eigen
+        Eg === nothing || throw(ArgumentError("the eigensystem supplies Eg"))
+        k = argmin(real.(input.values))
+        Eg, input = real(input.values[k]), view(input.vectors, :, k)
+    end
+    Eg isa Real && isfinite(Eg) || throw(ArgumentError("supply one finite energy Eg for the initial states"))
+    list = input isa AbstractVector{<:AbstractVector{<:Number}}
+    list || input isa AbstractVector{<:Number} ||
+        throw(ArgumentError("supply a state vector, a list of vectors or an eigensystem"))
+    states = list ? input : [input]
+    isempty(states) && throw(ArgumentError("supply at least one initial state"))
+    all(ψ -> length(ψ) == length(first(states)), states) ||
+        throw(DimensionMismatch("initial states must have the same dimension"))
+    return (; states, Eg=Float64(Eg), list, ensemble=nothing)
+end
 
-# Relabel a `weighted_sum` result: stamp Eg → E₀ and the thermal metadata.
-# (`weighted_sum` inherits the FIRST per-state Eg, which is wrong for the
-# ensemble; the physical reference is the ground energy E₀.)
-function _relabel_thermal(s::SpectraTensor, E0::Real;
-                          temperature, energies, weights)
+function _ensemble_spectrum(calculate, initial)
+    ensemble = initial.ensemble
+    ensemble === nothing && return calculate(initial.states, initial.Eg)
+    states = initial.states
+    first_result = calculate([first(states)], first(ensemble.energies))
+    result = _relabel_thermal(first_result, initial.Eg, ensemble)
+    result.tensor .*= first(ensemble.weights)
+    for i in 2:length(states)
+        spectrum = calculate([states[i]], ensemble.energies[i])
+        result.tensor .+= ensemble.weights[i] .* spectrum.tensor
+        result.metadata[:converged] &= spectrum.metadata[:converged]
+    end
+    return result
+end
+
+function _relabel_thermal(s::SpectraTensor, E0, ensemble)
     md = copy(s.metadata)
-    md[:thermal]           = true
-    md[:temperature]       = temperature
-    md[:ensemble_energies] = collect(Float64, energies)
-    md[:ensemble_weights]  = collect(Float64, weights)
-    md[:N_kept]            = length(weights)
-    F = typeof(s.ω_grid)
-    N = ndims(s.tensor)
-    return SpectraTensor{eltype(s.tensor), Float64, N, F}(
-        s.tensor, nothing, s.ω_grid, Float64(E0), s.block_size, md)
-end
-
-# Shared guard: temperature must be a real ≥ 0.
-function _check_temperature(temperature, fname::AbstractString)
-    (temperature isa Real && temperature ≥ 0) || throw(ArgumentError(
-        "$fname: temperature must be a real number ≥ 0; got $(repr(temperature))"))
-end
-
-# --- finite-T XAS ----------------------------------------------------------
-function _xas_thermal(H, basis::AbstractBasis, T_op, E::LinearAlgebra.Eigen;
-                      temperature, N_states = nothing, degen_tol = 1e-8,
-                      ω_grid = nothing, omega_grid = nothing,
-                      threaded = :auto, kwargs...)
-    _check_temperature(temperature, "xas")
-    ω_use = _resolve_pair(ω_grid, omega_grid; default = nothing, name = "ω_grid")
-    ω_use === nothing && throw(ArgumentError(
-        "xas: finite-T (temperature=...) requires an explicit ω_grid — per-state " *
-        ":auto grids differ (each state's Eg shifts the window) and cannot be " *
-        "combined; pass ω_grid = ..."))
-    states, energies, weights, E0 = Responses._boltzmann_ensemble(
-        E.values, E.vectors, Float64(temperature), N_states, degen_tol)
-    action = _prepare_action(H; nrhs=length(_to_T_list(T_op)), threaded)
-    χs = [xas(action, basis, T_op, states[m]; Eg = energies[m], ω_grid = ω_use,
-              threaded, kwargs...)
-          for m in eachindex(states)]
-    return _relabel_thermal(weighted_sum(χs, weights), E0;
-                            temperature = temperature, energies = energies,
-                            weights = weights)
-end
-
-# --- finite-T RIXS ---------------------------------------------------------
-function _rixs_thermal(H_f, H_i, basis::AbstractBasis, T_in, T_out,
-                       E::LinearAlgebra.Eigen;
-                       temperature, N_states = nothing, degen_tol = 1e-8,
-                       ω_in_grid = nothing, omega_in_grid = nothing,
-                       ω_out_grid = nothing, omega_out_grid = nothing,
-                       threaded = :auto, kwargs...)
-    _check_temperature(temperature, "rixs")
-    ω_in_use = _resolve_pair(ω_in_grid, omega_in_grid; default = nothing, name = "ω_in_grid")
-    ω_out_use = _resolve_pair(ω_out_grid, omega_out_grid; default = nothing, name = "ω_out_grid")
-    (ω_in_use === nothing || ω_out_use === nothing) && throw(ArgumentError(
-        "rixs: finite-T (temperature=...) requires explicit ω_in_grid AND " *
-        "ω_out_grid — per-state :auto grids differ and cannot be combined"))
-    states, energies, weights, E0 = Responses._boltzmann_ensemble(
-        E.values, E.vectors, Float64(temperature), N_states, degen_tol)
-    n_in, n_out = length(_to_T_list(T_in)), length(_to_T_list(T_out))
-    action_i = _prepare_action(H_i; nrhs=n_in, threaded)
-    action_f = _prepare_action(H_f; nrhs=n_in*n_out, threaded)
-    χs = [rixs(action_f, action_i, basis, T_in, T_out, states[m];
-               Eg = energies[m], ω_in_grid = ω_in_use, ω_out_grid = ω_out_use,
-               threaded, kwargs...)
-          for m in eachindex(states)]
-    return _relabel_thermal(weighted_sum(χs, weights), E0;
-                            temperature = temperature, energies = energies,
-                            weights = weights)
-end
-
-# --- finite-T fluorescence yield ------------------------------------------
-function _fy_thermal(H_i, basis::AbstractBasis, T_excite, T_decay,
-                     E::LinearAlgebra.Eigen;
-                     temperature, N_states = nothing, degen_tol = 1e-8,
-                     ω_in_grid = nothing, omega_in_grid = nothing,
-                     threaded = :auto, kwargs...)
-    _check_temperature(temperature, "fluorescence_yield")
-    ω_in_use = _resolve_pair(ω_in_grid, omega_in_grid; default = nothing, name = "ω_in_grid")
-    ω_in_use === nothing && throw(ArgumentError(
-        "fluorescence_yield: finite-T (temperature=...) requires an explicit " *
-        "ω_in_grid — per-state :auto grids differ and cannot be combined"))
-    states, energies, weights, E0 = Responses._boltzmann_ensemble(
-        E.values, E.vectors, Float64(temperature), N_states, degen_tol)
-    action = _prepare_action(H_i; nrhs=length(_to_T_list(T_excite)), threaded)
-    χs = [fluorescence_yield(action, basis, T_excite, T_decay, states[m];
-                             Eg = energies[m], ω_in_grid = ω_in_use,
-                             threaded, kwargs...)
-          for m in eachindex(states)]
-    return _relabel_thermal(weighted_sum(χs, weights), E0;
-                            temperature = temperature, energies = energies,
-                            weights = weights)
+    delete!(md, :n_iter_per_ψ)
+    md[:thermal] = true
+    md[:temperature] = ensemble.temperature
+    md[:ensemble_energies] = ensemble.energies
+    md[:ensemble_weights] = ensemble.weights
+    md[:N_kept] = length(ensemble.weights)
+    md[:Eg] = E0
+    return _derived_spectrum(s, s.tensor, md; Eg=E0)
 end

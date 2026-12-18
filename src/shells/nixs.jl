@@ -67,7 +67,7 @@ normalized so `C^k_0(0, 0) = 1`. For `m ≥ 0`,
 function _spherical_harmonic_C(k::Integer, m::Integer, θ::Real, φ::Real)
     am = abs(m)
     am <= k || return ComplexF64(0)
-    norm = sqrt(factorial(k - am) / factorial(k + am))
+    norm = sqrt(1.0 / prod((k - am + 1):(k + am); init=1.0))
     val = norm * _assoc_legendre(k, am, cos(θ)) * cis(am * φ)
     return m < 0 ? ComplexF64((-1)^am * conj(val)) : ComplexF64(val)
 end
@@ -113,7 +113,7 @@ end
 """
     _spherical_bessel_j(k::Integer, x::Real) -> Float64
 
-Spherical Bessel function of the first kind `j_k(x)`. For `k ≥ 2` and
+Spherical Bessel function of the first kind `j_k(x)`. For `k ≥ 1` and
 `|x| < k` (where the upward recurrence is unstable) the convergent power
 series `_bessel_small_x_series` is used; elsewhere `j_0 = sin x / x`,
 `j_1 = sin x / x² − cos x / x`, and the upward recurrence
@@ -122,7 +122,7 @@ series `_bessel_small_x_series` is used; elsewhere `j_0 = sin x / x`,
 function _spherical_bessel_j(k::Integer, x::Real)
     k >= 0 || throw(ArgumentError("spherical Bessel order k must be ≥ 0; got $k"))
     iszero(x) && return k == 0 ? 1.0 : 0.0
-    (k >= 2 && abs(x) < k) && return _bessel_small_x_series(k, x)
+    abs(x) < k && return _bessel_small_x_series(k, x)
     j0 = sin(x) / x
     k == 0 && return j0
     j1 = sin(x) / x^2 - cos(x) / x

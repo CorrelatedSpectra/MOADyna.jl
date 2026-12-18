@@ -4,16 +4,10 @@ function _spectrum_basis(states::Eigenstates, restrictions)
     return b
 end
 
-function _spectrum_transitions(T, bra, ket; backend, threaded)
-    operators = _to_T_list(T)
-    all(t -> t isa OperatorSum, operators) || throw(ArgumentError(
-        "the Eigenstates workflow requires symbolic transitions; " *
-        "use the explicit-basis interface for prebuilt actions"))
-    actions = map(operators) do t
-        action = matrixfree(t, bra, ket; threaded)
-        backend === :sparse ? sparse(action) : action
-    end
-    return _is_T_vector(T) ? actions : only(actions)
+function _symbolic_transitions(T)
+    all(t -> t isa OperatorSum, _to_T_list(T)) || throw(ArgumentError(
+        "the Eigenstates workflow requires symbolic transitions, use explicit bases for matrix actions"))
+    return T
 end
 
 """
@@ -33,8 +27,8 @@ function xas(H::OperatorSum, T, states::Eigenstates;
              restrictions, backend::Symbol=states.backend, threaded=:auto, kwargs...)
     b = _spectrum_basis(states, restrictions)
     action = _build_action(H, b; backend, threaded)
-    transitions = _spectrum_transitions(T, b, states.basis; backend, threaded)
-    return xas(action, b, transitions, states.eigen; threaded, kwargs...)
+    return xas(action, b, _symbolic_transitions(T), states.eigen;
+               initial_basis=states.basis, threaded, kwargs...)
 end
 
 """
@@ -44,9 +38,8 @@ end
 
 Compute RIXS from symbolic Hamiltonians/transitions and basis-carrying initial
 states. Construct the complete intermediate and final sectors from their explicit
-restrictions. `T_in` maps initial to intermediate states; `T_out` is written in
-absorption orientation, mapping final to intermediate states. Rectangular actions
-and their basis coordinates are managed internally.
+restrictions. Both transitions use absorption orientation. `T_in` maps initial
+states to intermediate states and `T_out` maps final states to intermediate states.
 
 Each response basis contains all states in its specified sector. Other keywords,
 including thermal ensembles, follow `rixs`. Use explicit actions to reuse
@@ -59,10 +52,9 @@ function rixs(H_f::OperatorSum, H_i::OperatorSum, T_in, T_out, states::Eigenstat
     intermediate = _spectrum_basis(states, restrictions_intermediate)
     Af = _build_action(H_f, final; backend, threaded)
     Ai = _build_action(H_i, intermediate; backend, threaded)
-    incoming = _spectrum_transitions(T_in, intermediate, states.basis; backend, threaded)
-    outgoing = _spectrum_transitions(T_out, intermediate, final; backend, threaded)
-    return rixs(Af, Ai, final, incoming, outgoing, states.eigen;
-                intermediate_basis=intermediate, threaded, kwargs...)
+    return rixs(Af, Ai, final, _symbolic_transitions(T_in), _symbolic_transitions(T_out),
+                states.eigen; initial_basis=states.basis, intermediate_basis=intermediate,
+                threaded, kwargs...)
 end
 
 """
@@ -71,8 +63,8 @@ end
                        backend=states.backend, kwargs...)
 
 Compute fluorescence yield with automatically constructed, complete intermediate
-and final sectors. `T_decay` uses absorption orientation (final to intermediate);
-the final sector includes all decay destinations allowed by `restrictions_final`.
+and final sectors. `T_decay` maps the final sector given by `restrictions_final`
+to the intermediate sector.
 Other keywords follow `fluorescence_yield`.
 """
 function fluorescence_yield(H_i::OperatorSum, T_excite, T_decay, states::Eigenstates;
@@ -81,8 +73,7 @@ function fluorescence_yield(H_i::OperatorSum, T_excite, T_decay, states::Eigenst
     intermediate = _spectrum_basis(states, restrictions_intermediate)
     final = _spectrum_basis(states, restrictions_final)
     action = _build_action(H_i, intermediate; backend, threaded)
-    excitation = _spectrum_transitions(T_excite, intermediate, states.basis; backend, threaded)
-    decay = _spectrum_transitions(T_decay, intermediate, final; backend, threaded)
-    return fluorescence_yield(action, intermediate, excitation, decay, states.eigen;
-                              threaded, kwargs...)
+    return fluorescence_yield(action, intermediate, _symbolic_transitions(T_excite),
+                              _symbolic_transitions(T_decay), states.eigen;
+                              initial_basis=states.basis, final_basis=final, threaded, kwargs...)
 end

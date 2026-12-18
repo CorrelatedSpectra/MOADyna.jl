@@ -106,12 +106,12 @@ function _fractional_k(model::TightBindingModel{D}, k, coordinates) where {D}
     length(k) == D || throw(DimensionMismatch("k must have $D components"))
     all(x -> x isa Real && isfinite(x), k) ||
         throw(ArgumentError("k must have finite real components"))
-    q = Float64.(collect(k))
+    q = SVector{D,Float64}(k)
     coordinates === :fractional && return q
     coordinates === :cartesian || throw(ArgumentError(
         "coordinates must be :fractional or :cartesian"))
     model.lattice === nothing && throw(ArgumentError("Cartesian k points require a lattice"))
-    return model.lattice' * q / (2π)
+    return SMatrix{D,D,Float64}(model.lattice)' * q / (2π)
 end
 
 """
@@ -152,9 +152,14 @@ function bloch_hamiltonian!(out::AbstractMatrix{<:Complex}, model::TightBindingM
         end
     end
     if gauge === :orbital
-        phases = cispi.(2 .* (model.centres' * q))
-        @inbounds for j in axes(out, 2), i in axes(out, 1)
-            out[i, j] *= conj(phases[i]) * phases[j]
+        # Apply the two diagonal phase factors without a temporary vector.
+        @inbounds for j in axes(out, 2)
+            phase = cispi(2 * dot(q, view(model.centres, :, j)))
+            for i in axes(out, 1)
+                i == j && continue
+                out[i, j] *= phase
+                out[j, i] *= conj(phase)
+            end
         end
     end
     return out

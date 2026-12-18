@@ -1,36 +1,22 @@
-# =====================================================================
-# Observables algebra — typed conserved-quantity expressions
-# =====================================================================
-#
-# Provides a small typed-expression vocabulary for conserved quantities
-# (particle counts, total Sz) and the comparisons that turn them into
-# Restriction objects. `MOADyna.Bases` introspects Restrictions to drive
-# symmetry-sector enumeration when the conserved quantity is recognised;
-# otherwise it falls back to a predicate-filter pass over candidate states.
-
 """
     QuantumNumber
 
-Supertype for the symbolic **abelian quantum numbers**: additive labels that are
-diagonal in the occupation-number (Fock) basis. Comparing one to a value selects a
-*coordinate* subspace of Fock states; that subspace is a genuinely *conserved* sector
-precisely when the Hamiltonian commutes with the label — a property of the model, not of
-the label itself. The concrete cases are [`ParticleCount`](@ref) (a U(1) particle
-number), [`TotalSz`](@ref) (total ``S_z``), and [`WeightedParticleCount`](@ref)
-(a general ``\\sum_i w_i n_i``), with the convenience builders [`n_fermion`](@ref),
-[`n_boson`](@ref), [`Sz_total`](@ref).
+An additive label diagonal in the occupation basis. Comparing a label to
+a value gives a [`Restriction`](@ref) for basis construction. The label
+is conserved when its operator commutes with the Hamiltonian.
 
-The comparison produces a [`Restriction`](@ref), which `MOADyna.Bases` recognises to
-enumerate exactly the Fock states of the selected subspace. Non-abelian conserved
-quantities (total ``S^2``,
-``L^2``, ``J^2``, point-group irreps) are *not* `QuantumNumber`s — they are not
-Fock-diagonal, so they cannot select a coordinate subspace; instead they are
-applied to the diagonalized states as operators / projectors (e.g. `Ssqr`,
-`project`, `classify_subspace`).
-
-`QN` is a short alias for `QuantumNumber`.
+Use [`ParticleCount`](@ref), [`TotalSz`](@ref) or [`WeightedParticleCount`](@ref)
+to select occupations, spin projections or weighted occupations. `QN` is
+an alias for `QuantumNumber`.
 """
 abstract type QuantumNumber end
+
+function _quantity_sites(sites, kind)
+    selected = collect(AbstractSite, sites)
+    all(s -> s isa kind, selected) || throw(ArgumentError("expected $kind sites"))
+    allunique(name(s) for s in selected) || throw(ArgumentError("site names must be distinct"))
+    return selected
+end
 
 "Short alias for [`QuantumNumber`](@ref)."
 const QN = QuantumNumber
@@ -38,12 +24,10 @@ const QN = QuantumNumber
 # --- ParticleCount ---
 
 """
-    ParticleCount(sites; statistics)
+    ParticleCount{Stat}(sites)
 
-Counts particles (fermions or bosons) on a list of sites. The type
-parameter is `Fermionic` or `Bosonic`; prefer the convenience constructors
-`n_fermion` / `n_boson` over calling this directly. Combine with `==` or
-`∈` to form a `Restriction` for use in `basis(...)`:
+Count particles on the specified sites. Use [`n_fermion`](@ref) or
+[`n_boson`](@ref) to construct a count with the corresponding statistics.
 
 ```julia
 n_fermion(hilbert) == 8          # exact sector
@@ -52,10 +36,9 @@ n_boson([boson_site]) ∈ 0:4      # bounded sector
 """
 struct ParticleCount{Stat<:Statistics} <: QuantumNumber
     sites::Vector{AbstractSite}
-    # Inner constructor accepts any iterable of sites; we collect into the
-    # canonical Vector{AbstractSite} once, here.
     function ParticleCount{Stat}(sites) where {Stat<:Statistics}
-        return new{Stat}(collect(AbstractSite, sites))
+        Stat in (Fermionic, Bosonic) || throw(ArgumentError("choose Fermionic or Bosonic statistics"))
+        return new{Stat}(_quantity_sites(sites, Stat === Fermionic ? FermionSite : BosonSite))
     end
 end
 
@@ -64,24 +47,13 @@ end
 """
     TotalSz(sites)
 
-Total z-component of spin summed over the given sites. Restricted to
-`SpinSite`s; bare `FermionSite`s carry no spin convention (the up/down
-labelling is provided by `MOADyna.Shells`, not by layer 1), so a fermionic
-total-Sz is expressed via `WeightedParticleCount` instead — see the
-**Hilbert spaces & bases** chapter of the manual.
+Sum the z components of the specified `SpinSite`s. For fermionic modes use
+`WeightedParticleCount` with explicit spin weights.
 """
 struct TotalSz <: QuantumNumber
     sites::Vector{AbstractSite}
     function TotalSz(sites)
-        collected = collect(AbstractSite, sites)
-        for s in collected
-            s isa FermionSite && throw(ArgumentError(
-                "TotalSz on a FermionSite (got :$(name(s))) is not defined: " *
-                "bare FermionSite{N} carries no spin convention. Use " *
-                "`WeightedParticleCount(sites, weights)` with explicit " *
-                "+1//2 / -1//2 weights on the up/down modes."))
-        end
-        return new(collected)
+        return new(_quantity_sites(sites, SpinSite))
     end
 end
 
@@ -90,62 +62,38 @@ end
 """
     WeightedParticleCount(sites, weights)
 
-A linear combination ``Σᵢ wᵢ nᵢ`` over fermionic modes (or a mix thereof),
-with one weight per mode in mode-concatenation order across `sites`.
+Sum ``Σᵢ wᵢ nᵢ`` over fermionic modes in site order. Supply one `Int` or
+`Rational{Int}` weight per mode. The smallest and largest sums must fit in
+`Int` after scaling by the common denominator.
 
-`weights` must be `Vector{Int}` or `Vector{Rational{Int}}` — never `Float64`.
-Sector-defining quantities must be exact at boundaries; layer 2 lowers
-rationals to scaled integers via the LCM of denominators.
-
-# Examples
-
-    # Total Sz on two FermionSite{2}s (modes 1=up, 2=down each):
-    WeightedParticleCount([s1, s2], [1//2, -1//2, 1//2, -1//2])
-
-    # Sublattice imbalance (modes 1,2 on s1 are A; 1,2 on s2 are B):
-    WeightedParticleCount([s1, s2], [1, 1, -1, -1])
+For two sites with modes ordered as spin down, spin up, use
+`WeightedParticleCount([s1, s2], [-1//2, 1//2, -1//2, 1//2])` for total spin
+projection.
 """
 struct WeightedParticleCount{W<:Union{Int, Rational{Int}}} <: QuantumNumber
     sites::Vector{AbstractSite}
     weights::Vector{W}
 
     function WeightedParticleCount{W}(sites, weights::AbstractVector{W}) where {W<:Union{Int, Rational{Int}}}
-        collected_sites = collect(AbstractSite, sites)
-        # Verify every site is fermionic — only fermionic occupations are
-        # bit-encoded as 0/1 per mode, which is what the weighted sum sums over.
-        # Bosonic and spin sites have richer occupation domains and are
-        # represented by ParticleCount{Bosonic} / TotalSz respectively.
-        for s in collected_sites
-            s isa FermionSite || throw(ArgumentError(
-                "WeightedParticleCount currently supports only FermionSite; " *
-                "got $(typeof(s)) for site :$(name(s)). For boson/spin " *
-                "totals use ParticleCount / TotalSz."))
-        end
-        # Total number of modes across all sites must match weights length.
-        nmodes = sum(_n_modes(s) for s in collected_sites; init = 0)
+        collected_sites = _quantity_sites(sites, FermionSite)
+        isempty(collected_sites) && throw(ArgumentError("WeightedParticleCount requires at least one site"))
+        all(isfinite, weights) || throw(ArgumentError("weights must be finite"))
+        nmodes = mapreduce(_n_modes, Base.checked_add, collected_sites; init=0)
         length(weights) == nmodes || throw(ArgumentError(
             "WeightedParticleCount: weights length $(length(weights)) does not " *
             "match total mode count $nmodes across $(length(collected_sites)) site(s)."))
-        return new{W}(collected_sites, collect(W, weights))
+        q = new{W}(collected_sites, collect(W, weights))
+        _extrema(q)  # Validate scaled sums even for a single target sector.
+        return q
     end
 end
 
-# Type-inferring outer constructor: deduce W from the eltype of `weights`.
-function WeightedParticleCount(sites, weights::AbstractVector{<:Union{Int, Rational{Int}}})
-    W = eltype(weights)
-    return WeightedParticleCount{W}(sites, weights)
-end
-
-# Reject Float weights explicitly with a clear message.
-function WeightedParticleCount(::Any, ::AbstractVector{<:AbstractFloat})
-    throw(ArgumentError(
-        "WeightedParticleCount: Float weights are not accepted (sector-defining " *
-        "quantities must be exact). Use `Int` or `Rational{Int}` weights " *
-        "(e.g. `1//2` for ±½ Sz)."))
-end
+WeightedParticleCount(sites, weights::AbstractVector{W}) where {W<:Union{Int,Rational{Int}}} =
+    WeightedParticleCount{W}(sites, weights)
+WeightedParticleCount(::Any, ::AbstractVector{<:AbstractFloat}) =
+    throw(ArgumentError("Use exact Int or Rational{Int} weights, such as 1//2 for spin up"))
 
 _n_modes(s::FermionSite{N}) where {N} = N
-_n_modes(::AbstractSite) = 1   # not currently reached but keeps the helper total
 
 # --- Convenience constructors over a Hilbert ---
 
@@ -153,78 +101,32 @@ _n_modes(::AbstractSite) = 1   # not currently reached but keeps the helper tota
     n_fermion(hilbert) -> ParticleCount{Fermionic}
     n_fermion(sites)   -> ParticleCount{Fermionic}
 
-Total fermion count over all FermionSites in the Hilbert (or over a
-user-specified vector of sites).
+Count fermions on all fermionic sites in a Hilbert space or on the given sites.
 """
-n_fermion(h::Hilbert) = ParticleCount{Fermionic}(_filter_sites(h, Fermionic))
+n_fermion(h::Hilbert) = ParticleCount{Fermionic}(s for s in values(h) if s isa FermionSite)
 n_fermion(sites::AbstractVector{<:AbstractSite}) = ParticleCount{Fermionic}(sites)
 
 """
     n_boson(hilbert) -> ParticleCount{Bosonic}
+    n_boson(sites)   -> ParticleCount{Bosonic}
 
-Total boson count over all BosonSites in the Hilbert. (Spin sites have
-`statistics(...) == Bosonic()` but no particle-count meaning, so they are
-excluded.)
+Count bosons on all `BosonSite`s in a Hilbert space or on the given sites.
+Spin sites are excluded.
 """
-n_boson(h::Hilbert) = ParticleCount{Bosonic}(_filter_sites_kind(h, BosonSite))
+n_boson(h::Hilbert) = ParticleCount{Bosonic}(s for s in values(h) if s isa BosonSite)
 n_boson(sites::AbstractVector{<:AbstractSite}) = ParticleCount{Bosonic}(sites)
 
 """
     Sz_total(hilbert) -> TotalSz
     Sz_total(sites)   -> TotalSz
 
-Sum of Sz over `SpinSite`s. `FermionSite`s are NOT auto-summed: a bare
-`FermionSite{N}` carries no spin convention (no built-in up/down
-labelling), so `Sz_total` over fermions is ill-defined at layer 1. Use
-`WeightedParticleCount(sites, weights)` with explicit `+1//2`/`-1//2`
-weights instead.
-
-`BosonSite`s are also excluded (no spin meaning).
+Sum the z components of all `SpinSite`s in a Hilbert space or a vector of
+spin sites. For fermions, assign spin weights using `WeightedParticleCount`.
 """
-Sz_total(h::Hilbert) = TotalSz(_spin_carrying_sites(h))
+Sz_total(h::Hilbert) = TotalSz(s for s in values(h) if s isa SpinSite)
 Sz_total(sites::AbstractVector{<:AbstractSite}) = TotalSz(sites)
-
-# Direct misuse: Sz_total on a single FermionSite. Throw with a hint to
-# WeightedParticleCount; do NOT silently lift to TotalSz([s]) (which would
-# itself throw inside the inner constructor, but with a less direct hint).
-function Sz_total(s::FermionSite, args...)
-    throw(ArgumentError(
-        "Sz_total(::FermionSite) is not defined: bare FermionSite{N} carries " *
-        "no spin convention. Use `WeightedParticleCount([s], weights)` with " *
-        "explicit ±1//2 weights, e.g. " *
-        "`WeightedParticleCount([s], [1//2, -1//2, 1//2, -1//2])` for a " *
-        "two-orbital up/down/up/down ordering. See §4.3 of " *
-        "docs/architecture/02_hilbert.md."))
-end
-
-function _spin_carrying_sites(h::Hilbert)
-    out = AbstractSite[]
-    for site in values(h.sites)
-        # Only SpinSites carry an unambiguous spin label. FermionSites are
-        # excluded; users requesting Sz over fermions must say so via
-        # WeightedParticleCount.
-        site isa SpinSite && push!(out, site)
-    end
-    return out
-end
-
-# --- Internal helpers ---
-
-function _filter_sites(h::Hilbert, ::Type{S}) where {S<:Statistics}
-    out = AbstractSite[]
-    for site in values(h.sites)
-        statistics(site) isa S && push!(out, site)
-    end
-    return out
-end
-
-function _filter_sites_kind(h::Hilbert, ::Type{T}) where {T<:AbstractSite}
-    out = AbstractSite[]
-    for site in values(h.sites)
-        site isa T && push!(out, site)
-    end
-    return out
-end
+Sz_total(::FermionSite, args...) = throw(ArgumentError(
+    "Sz_total requires SpinSites. Use WeightedParticleCount with explicit ±1//2 weights for fermions."))
 
 # --- Composition: ParticleCount + ParticleCount ---
 
@@ -241,19 +143,8 @@ end
 # Composition for TotalSz
 Base.:+(q₁::TotalSz, q₂::TotalSz) = TotalSz(unique(vcat(q₁.sites, q₂.sites)))
 
-# Composition for WeightedParticleCount: concatenate site lists and weights.
-# Distinct sites only — overlapping site lists would require resolving which
-# weights apply, which is not unambiguously defined. Promotes weight types
-# (e.g. Int + Rational{Int} → Rational{Int}).
 function Base.:+(q₁::WeightedParticleCount, q₂::WeightedParticleCount)
-    overlap = intersect(Set(name(s) for s in q₁.sites), Set(name(s) for s in q₂.sites))
-    isempty(overlap) || throw(ArgumentError(
-        "WeightedParticleCount + WeightedParticleCount: site name overlap $overlap. " *
-        "Compose disjoint site lists, or build a single WeightedParticleCount " *
-        "with the full weight vector."))
-    W = promote_type(eltype(q₁.weights), eltype(q₂.weights))
-    return WeightedParticleCount{W}(vcat(q₁.sites, q₂.sites),
-                                    vcat(W.(q₁.weights), W.(q₂.weights)))
+    return WeightedParticleCount(vcat(q₁.sites, q₂.sites), vcat(q₁.weights, q₂.weights))
 end
 
 # =====================================================================
@@ -263,8 +154,15 @@ end
 """
     Restriction(quantity, bounds)
 
-A constraint that the value of `quantity` (a QuantumNumber) lies in
-`bounds` (a UnitRange of integers, or for TotalSz a UnitRange of half-integers).
+Constrain a quantum number using integer or rational bounds. One-sided
+comparisons clip to the attainable interval and round inward on the exact
+quantum-number grid. For example, if the weights are ±1//2, a cutoff of
+`q <= 1//3` selects the same states as `q <= 0`.
+
+Explicit ranges must use the grid spacing (one for particle counts, one half
+for spin, or the reciprocal of the common denominator for weighted counts).
+Spin ranges also allow steps of one, provided the spin projections have the
+specified integer or half-integer parity.
 
 Construct via comparison operators on a QuantumNumber:
 
@@ -272,32 +170,94 @@ Construct via comparison operators on a QuantumNumber:
     n_fermion(d_sites) ∈ 6:8
     Sz_total(hilbert) == 0
 """
-struct Restriction{Q<:QuantumNumber, B}
+struct Restriction{Q<:QuantumNumber, B<:AbstractRange}
     quantity::Q
     bounds::B
+
+    function Restriction(q::Q, r::AbstractRange) where {Q<:QuantumNumber}
+        bounds = _restriction_bounds(q, r)
+        return new{Q,typeof(bounds)}(q, bounds)
+    end
 end
 
-# `==` makes a singleton-bound restriction. One method accepting Real
-# covers Int, Rational, Float — bounds become a UnitRange or StepRangeLen
-# depending on the value type, both of which layer 2 can consume.
-Base.:(==)(q::QuantumNumber, n::Real) = Restriction(q, n:n)
+const _ExactBound = Union{Integer,Rational{<:Integer}}
+_bound_error() = throw(ArgumentError("Quantum number bounds must be finite integers or rationals"))
+
+Base.in(q::QuantumNumber, r::AbstractRange) = Restriction(q, r)
+Base.:(==)(q::QuantumNumber, n::_ExactBound) = isfinite(n) ? Restriction(q, n:n) : _bound_error()
+Base.:(==)(::QuantumNumber, ::AbstractFloat) = _bound_error()
 Base.:(==)(n::Real, q::QuantumNumber) = q == n
 
-# `∈` for explicit ranges
-Base.:in(q::QuantumNumber, r::AbstractRange) = Restriction(q, r)
+# Scale of the integer grid used to compile each quantity.
+_bound_scale(::ParticleCount) = 1
+_bound_scale(::TotalSz) = 2
+_bound_scale(q::WeightedParticleCount) = mapreduce(denominator, lcm, q.weights; init=1)
 
-# `≥` / `≤` for one-sided bounds (integer-only — these counts are always integral)
-Base.:(>=)(q::QuantumNumber, n::Integer) = Restriction(q, n:typemax(Int))
-Base.:(<=)(q::QuantumNumber, n::Integer) = Restriction(q, 0:n)
+function _restriction_bounds(q, r)
+    eltype(r) <: _ExactBound && isfinite(first(r)) && isfinite(last(r)) || _bound_error()
+    isempty(r) && return 1:0
+    scale = _bound_scale(q)
+    unit_spin = q isa TotalSz && step(r) == 1
+    if first(r) != last(r) && !unit_spin && step(r) != 1 // scale
+        throw(ArgumentError("A restriction cannot skip quantum numbers (step $(step(r)))"))
+    end
+    # A progression offset from the grid contains no allowed values.
+    iszero(rem(scale, denominator(first(r)))) || return 1:0
+    q isa ParticleCount && eltype(r) === Int && return r
 
-# Reject Float bounds for WeightedParticleCount/TotalSz with a clear message:
-# the same exactness argument as for the weights themselves applies.
-Base.:(==)(q::WeightedParticleCount, ::AbstractFloat) =
-    throw(ArgumentError("WeightedParticleCount == Float is not accepted; pass " *
-                        "Int or Rational{Int} for exact sector boundaries."))
-Base.:(==)(::AbstractFloat, q::WeightedParticleCount) =
-    throw(ArgumentError("WeightedParticleCount == Float is not accepted; pass " *
-                        "Int or Rational{Int} for exact sector boundaries."))
+    # Clip before scaling and shifting spin projections to encoded occupations.
+    lo, hi = _extrema(q)
+    unit_spin && denominator(first(r)) != denominator(hi) && return 1:0
+    lo <= first(r) && last(r) <= hi && return r
+    a = first(r) < lo ? lo : first(r)
+    b = last(r) > hi ? hi : last(r)
+    return a > b ? (1:0) : (widen(a):step(r):widen(b))
+end
+
+_extrema(q::ParticleCount{Fermionic}) = (0, mapreduce(_n_modes, Base.checked_add, q.sites; init=0))
+_extrema(q::ParticleCount{Bosonic}) = (0, mapreduce(s -> local_dim(s)-1, Base.checked_add, q.sites; init=0))
+
+function _extrema(q::TotalSz)
+    total = mapreduce(s -> local_dim(s)-1, Base.checked_add, q.sites; init=0) // 2
+    return -total, total
+end
+
+function _extrema(q::WeightedParticleCount)
+    scale = _bound_scale(q)
+    lo = hi = 0
+    for w in q.weights
+        weight = Base.checked_mul(numerator(w), scale ÷ denominator(w))
+        lo = Base.checked_add(lo, min(weight, 0))
+        hi = Base.checked_add(hi, max(weight, 0))
+    end
+    return lo // scale, hi // scale
+end
+
+function _interval(q, lo, hi)
+    lo > hi && return Restriction(q, 1:0)
+    scale = _bound_scale(q)
+    # Both the scaled cutoffs and the span of a rational range can exceed Int.
+    a = cld(widemul(numerator(lo), scale), denominator(lo))
+    b = fld(widemul(numerator(hi), scale), denominator(hi))
+    return Restriction(q, scale == 1 ? (Int(a):Int(b)) : (a//scale : 1//scale : b//scale))
+end
+
+function Base.:(<=)(q::QuantumNumber, n::_ExactBound)
+    isfinite(n) || _bound_error()
+    lo, hi = _extrema(q)
+    return _interval(q, lo, n < hi ? n : hi)
+end
+
+function Base.:(>=)(q::QuantumNumber, n::_ExactBound)
+    isfinite(n) || _bound_error()
+    lo, hi = _extrema(q)
+    return _interval(q, n > lo ? n : lo, hi)
+end
+
+Base.:(<=)(::QuantumNumber, ::AbstractFloat) = _bound_error()
+Base.:(>=)(::QuantumNumber, ::AbstractFloat) = _bound_error()
+Base.:(<=)(n::Real, q::QuantumNumber) = q >= n
+Base.:(>=)(n::Real, q::QuantumNumber) = q <= n
 
 # --- Display ---
 

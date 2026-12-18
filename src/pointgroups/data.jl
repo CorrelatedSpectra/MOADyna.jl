@@ -1,13 +1,4 @@
-# Embedded generator data, lattice metrics, default-source registry.
-#
-# Hand-typed Cartesian generator sets per group; the full element list is
-# recovered via BFS closure in `group.jl`. The spgrep / libmsym
-# embedded data provide ordered element lists with explicit setting variants
-# for cross-source agreement checks.
-
-const _I3 = SMatrix{3,3,Float64}(1.0, 0.0, 0.0,
-                                 0.0, 1.0, 0.0,
-                                 0.0, 0.0, 1.0)
+# Cartesian generators for the crystallographic and molecular point groups.
 
 # 3×3 rotation matrix from axis-angle (active rotation, Cartesian).
 function _axis_angle(axis::AbstractVector{<:Real}, angle::Real)
@@ -30,21 +21,6 @@ end
 const _INVERSION = SMatrix{3,3,Float64}(-1.0, 0.0, 0.0,
                                         0.0, -1.0, 0.0,
                                         0.0, 0.0, -1.0)
-
-# Crystal-system metric for the spgrep → Cartesian transform.
-const CRYSTAL_SYSTEM_METRIC = Dict{Symbol, SMatrix{3,3,Float64,9}}(
-    :triclinic    => _I3,
-    :monoclinic   => _I3,
-    :orthorhombic => _I3,
-    :tetragonal   => _I3,
-    :cubic        => _I3,
-    :trigonal_hex => SMatrix{3,3,Float64}(1.0, 0.0, 0.0,
-                                          -0.5, sqrt(3)/2, 0.0,
-                                          0.0, 0.0, 1.0),
-    :hexagonal    => SMatrix{3,3,Float64}(1.0, 0.0, 0.0,
-                                          -0.5, sqrt(3)/2, 0.0,
-                                          0.0, 0.0, 1.0),
-)
 
 # Group → minimal generator list, in Cartesian. BFS closure in group.jl
 # recovers the full element list. Each generator is annotated with its
@@ -167,25 +143,3 @@ function _make_generators()
 end
 
 const POINTGROUP_GENERATORS = _make_generators()
-
-# Default operation-list source per group. The embedded generators above
-# are used for all groups; spgrep / libmsym blobs are populated in
-# dev_scripts. This map records the canonical blob source per group.
-const DEFAULT_SOURCE = Dict{Symbol, Symbol}(
-    :C1 => :spgrep, :Ci => :spgrep, :Cs => :spgrep,
-    :C2 => :spgrep, :C2v => :spgrep, :C2h => :spgrep,
-    :C3 => :spgrep, :C3v => :spgrep, :C3h => :spgrep,
-    :C4 => :spgrep, :C4v => :spgrep, :C4h => :spgrep,
-    :C6 => :spgrep, :C6v => :spgrep, :C6h => :spgrep,
-    :S4 => :spgrep, :S6 => :spgrep,
-    :D2 => :spgrep, :D2h => :spgrep, :D2d => :spgrep,
-    :D3 => :spgrep, :D3h => :spgrep, :D3d => :spgrep,
-    :D4 => :spgrep, :D4h => :spgrep, :D4d => :spgrep,
-    :D6 => :spgrep, :D6h => :spgrep, :D6d => :spgrep,
-    :T => :spgrep, :Td => :spgrep, :Th => :spgrep,
-    :O => :spgrep, :Oh => :spgrep,
-    # libmsym-only / molecular families
-    :C5 => :libmsym, :C5v => :libmsym, :C5h => :libmsym,
-    :D5 => :libmsym, :D5h => :libmsym, :D5d => :libmsym,
-    :I => :libmsym, :Ih => :libmsym,
-)

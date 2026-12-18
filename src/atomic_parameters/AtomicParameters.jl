@@ -106,13 +106,11 @@ MOADyna does NOT bundle Cowan binaries. Recommended sources:
   - C. J. Titus's `ttmult` build:
     https://bitbucket.org/cjtitus/ttmult
 
-Build from source against your local Fortran toolchain (the McGuinness/TCD
-source builds cleanly on macOS, Linux, and Apple Silicon; pre-built
-x86_64 binaries from third-party sources require Rosetta on M-series Macs).
+Use a build of RCN for your operating system and CPU architecture.
 """
 module AtomicParameters
 
-using ..Units: bohr_angstrom
+using ..Units: bohr_angstrom, convert_energy
 
 include("haverkort_data.jl")    # provides const HAVERKORT_PARAMETERS
 include("cowan_runner.jl")      # provides _run_cowan(...)
@@ -159,8 +157,8 @@ to "3d8". Examples:
 
 Each shell group must match `<n><letter><electrons>` after stripping
 `^` and `_`. Throws `ArgumentError` on an unparseable token, on
-duplicate shell labels, or on over-capacity occupancies (s≤2, p≤6,
-d≤10, f≤14, g≤18).
+duplicate shell labels, invalid angular momenta (`ℓ ≥ n`), or occupancies
+exceeding the shell capacity.
 """
 function _normalize_config(s::AbstractString)
     original = String(s)
@@ -178,6 +176,8 @@ function _normalize_config(s::AbstractString)
             "Expected `<n><letter><electrons>` (e.g. \"3d8\", \"2p5\")."))
         n = parse(Int, m.captures[1])
         letter = m.captures[2][1]
+        0 <= _SHELL_LETTER_ORDER[letter] < n || throw(ArgumentError(
+            "Invalid shell $n$letter in \"$original\": angular momentum must be less than n."))
         electrons = parse(Int, m.captures[3])
         # Validation: no duplicate shell labels (e.g. "3d8 3d2").
         if (n, letter) in seen
@@ -244,27 +244,14 @@ end
 # Sugar resolver: (element, charge) -> ground configuration
 # ---------------------------------------------------------------------
 
-# Core-hole signatures recognised when decomposing a configuration.
-# Used only to *exclude* core-hole rows from the sugar lookup; the
-# sugar form (`charge=`) returns ground configurations only.
-#   (2, 'p', 5) → 2p5 hole (L_{2,3} edge).
-#   (3, 'd', 9) → 3d9 hole (M_{4,5} edge).
+# Core holes for the L₂,₃ and M₄,₅ edges.
 const _CORE_HOLE_SIGNATURES = ((2, 'p', 5), (3, 'd', 9))
 
 """
-    _config_components(config) -> (core_hole_or_nothing, valence_n, valence_letter, valence_count, valence_group)
+    _config_components(config) -> (core_hole, (n, letter, count))
 
-Decompose a normalised config into core-hole (if any) and valence shells.
-Returns:
-
-  * `core_hole`: `nothing` if no recognised core-hole shell is present,
-    otherwise an `(n, letter)` tuple — `(2, 'p')` for an L_{2,3} hole,
-    `(3, 'd')` for an M_{4,5} hole.
-  * `valence_group`: the highest-`n`, highest-ℓ shell that is *not* the
-    core-hole shell — used as the "valence" reference for charge math.
-  * `valence_count`: electron count in that valence shell.
-
-Throws `ArgumentError` on an empty / unrecognised config.
+Return the first recognised core hole, or `nothing`, and the outermost
+shell of a normalised electron configuration.
 """
 function _config_components(config::AbstractString)
     tokens = split(config)
@@ -277,21 +264,9 @@ function _config_components(config::AbstractString)
         push!(shells, (parse(Int, m.captures[1]), m.captures[2][1],
                        parse(Int, m.captures[3])))
     end
-    # Sort by (n, ℓ) ascending. Highest-(n, ℓ) shell is the valence;
-    # any other shell that matches a registered core-hole signature
-    # (e.g. "2p5", "3d9") is the core hole.
-    sorted = sort(shells; by = t -> (t[1], _SHELL_LETTER_ORDER[t[2]]))
-    valence_shell = sorted[end]
-    core_hole = nothing
-    for s in sorted[1:end - 1]
-        for expected in _CORE_HOLE_SIGNATURES
-            if s == expected
-                core_hole = (s[1], s[2])
-                break
-            end
-        end
-        core_hole !== nothing && break
-    end
+    valence_shell = pop!(shells)
+    idx = findfirst(in(_CORE_HOLE_SIGNATURES), shells)
+    core_hole = isnothing(idx) ? nothing : shells[idx][1:2]
     return core_hole, valence_shell
 end
 
@@ -433,10 +408,7 @@ function atomic_parameters(element::Symbol, configuration::AbstractString;
     # Step 2: live Cowan
     cowan_path = _resolve_cowan_path(cowan)
     if cowan_path !== nothing
-        return _run_cowan_by_config(element, norm_config;
-                                    binary = cowan_path,
-                                    scaling = scaling,
-                                    keep_scratch = keep_scratch)
+        return _run_cowan(element, norm_config; binary=cowan_path, scaling, keep_scratch)
     end
 
     # Step 3: error with helpful hint
@@ -491,9 +463,7 @@ function radial_wavefunction(element::Symbol, configuration::AbstractString;
         "radial_wavefunction needs a Cowan RCN binary: set ENV[\"MOADYNA_COWAN\"] " *
         "(or ENV[\"TTMULT\"]) to its path, or pass cowan = \"...\"."))
     norm_config = _normalize_config(configuration)
-    res = _run_cowan_by_config(element, norm_config;
-                               binary = cowan_path, scaling = :HF, radial = true)
-    return res.radial
+    return _run_cowan(element, norm_config; binary=cowan_path, radial=true)
 end
 
 function atomic_parameters(element::Symbol;
@@ -579,59 +549,6 @@ function covered_configurations(element::Symbol)
     return sort([k[2] for k in keys(HAVERKORT_PARAMETERS) if k[1] == element])
 end
 
-# ---------------------------------------------------------------------
-# Cowan adapter — by-configuration entry point
-# ---------------------------------------------------------------------
-
-"""
-    _run_cowan_by_config(element, normalised_config; binary, scaling)
-
-Invoke the Cowan runner with an explicit configuration string. Wraps
-`_run_cowan` (which still accepts the legacy `(charge, edge)` arg pair
-for its built-in templates) by passing the config via
-`configuration_override` — Cowan ignores the `(charge, edge)` tuple in
-that path. Charge supplied to the in36 deck is back-derived from the
-configuration so the deck label is sensible (Cowan ignores it
-numerically; this is purely cosmetic).
-"""
-function _run_cowan_by_config(element::Symbol, norm_config::AbstractString;
-                              binary::AbstractString,
-                              scaling::Symbol,
-                              keep_scratch::Bool = false,
-                              radial::Bool = false)
-    # Translate config → (charge, edge, shell) hints for the runner.
-    core_hole, (vn, vl, ve) = _config_components(norm_config)
-    valence_for_charge = core_hole === nothing ? ve : (ve - 1)
-    group = get(_GROUP_NUMBER, element, 0)
-    cosmetic_charge = if group > 0
-        group - valence_for_charge
-    else
-        # No group entry — use a sensible default.
-        # (Cowan ignores it numerically; this only affects the ion label.)
-        0
-    end
-    # Pick the edge symbol that drives the runner's "is this a core-hole
-    # config?" detection. Anything not :ground forces it to honour
-    # `configuration_override`.
-    edge_sym = if core_hole === nothing
-        :ground
-    elseif core_hole == (2, 'p')
-        :L23
-    elseif core_hole == (3, 'd')
-        :M45
-    else
-        :other
-    end
-    shell_sym = Symbol("$vn$vl")
-    return _run_cowan(element, cosmetic_charge, edge_sym;
-                      binary = binary,
-                      shell = shell_sym,
-                      scaling = scaling,
-                      configuration_override = norm_config,
-                      keep_scratch = keep_scratch,
-                      radial = radial)
-end
-
 """
     _cowan_template_ground_config(element, charge) -> Union{String, Nothing}
 
@@ -642,7 +559,7 @@ error path. The sugar form is restricted to ground states; core-hole
 templates are unreachable from this entry point.
 """
 function _cowan_template_ground_config(element::Symbol, charge::Int)
-    Z = get(MOADYNA_AP_ATOMIC_NUMBER(), element, nothing)
+    Z = get(ATOMIC_NUMBER, element, nothing)
     Z === nothing && return nothing
     # 3d block
     if 19 <= Z <= 30
@@ -665,10 +582,6 @@ function _cowan_template_ground_config(element::Symbol, charge::Int)
     return nothing
 end
 
-# Indirection so the AtomicParameters module sees the runner's
-# ATOMIC_NUMBER without re-importing it.
-MOADYNA_AP_ATOMIC_NUMBER() = ATOMIC_NUMBER
-
 # ---------------------------------------------------------------------
 # Internal: Cowan binary resolution
 # ---------------------------------------------------------------------
@@ -682,8 +595,10 @@ are set.
 """
 function _resolve_cowan_path(cowan_kwarg)
     cowan_kwarg !== nothing && return cowan_kwarg
-    haskey(ENV, "MOADYNA_COWAN") && return ENV["MOADYNA_COWAN"]
-    haskey(ENV, "TTMULT")     && return ENV["TTMULT"]
+    for key in ("MOADYNA_COWAN", "TTMULT")
+        path = get(ENV, key, "")
+        isempty(path) || return path
+    end
     return nothing
 end
 

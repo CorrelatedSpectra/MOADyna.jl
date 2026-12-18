@@ -92,13 +92,12 @@ basis_gs  = basis(m,
 basis_xas = basis(m,
     nshells(m, :Ni_2p) in 5:6,
     total(m) == 24)                                      # 310 states
-# `basis_xas` covers BOTH n_2p = 6 (190 states, where |g⟩ embeds) and
-# n_2p = 5 (120 states, where T·|g⟩ lands and Lanczos runs). The
-# n_2p = 6 block is "embed scaffolding" — it is never visited during
-# Lanczos because H_XAS is block-diagonal in n_2p, so matvec FLOPs are
-# unaffected. But it costs ~2× memory and ~2× assembly time. For
-# production-scale problems where this matters, see
-# `07_nio_xas_compact.jl` for the n_2p = 5-only workflow.
+# `basis_xas` spans both n_2p = 6 (190 states, where |g⟩ embeds) and
+# n_2p = 5 (120 states, where T·|g⟩ lands and Lanczos propagates). Because
+# H_XAS conserves n_2p, the propagated state has zero amplitude on the
+# n_2p = 6 block, though the stored sparse matrix still includes both blocks.
+# For production-scale runs that avoid constructing or storing the n_2p = 6
+# block in XAS altogether, see `07_nio_xas_compact.jl`.
 
 @info "NiO basis sizes" GS = length(basis_gs) XAS = length(basis_xas)
 
@@ -113,27 +112,27 @@ Eg = gs.values[1]
 psi0 = embed(gs.vectors[:, 1], basis_gs => basis_xas)
 
 # ---------------------------------------------------------------------
-# XAS spectra — three Cartesian polarisations
+# XAS spectra — full 3×3 Cartesian polarisation tensor in one solve
 # ---------------------------------------------------------------------
-H_XAS_sp   = assemble(compile(H_XAS, basis_xas), basis_xas)
+H_XAS_sp   = assemble(H_XAS, basis_xas)
 omega_grid = range(-15.0, 25.0; length = 801)
 Gamma      = 0.6                                         # Lorentzian FWHM (eV)
 
-specs = Vector{Any}(undef, 3)
+spec = xas(H_XAS_sp, basis_xas, T, psi0;
+           omega_grid = omega_grid,
+           Gamma      = Gamma,
+           Eg         = Eg,
+           krylovdim  = 200)
+
 for (idx, name) in enumerate(("x", "y", "z"))
-    specs[idx] = xas(H_XAS_sp, basis_xas, T[idx], psi0;
-                     omega_grid = omega_grid,
-                     Gamma      = Gamma,
-                     Eg         = Eg,
-                     krylovdim  = 200)
-    χ = specs[idx].tensor
+    χ = spec.tensor[idx, idx, :]
     out = hcat(collect(omega_grid), real.(χ), imag.(χ))
     writedlm(joinpath(@__DIR__, "nio_xas_$name.txt"), out)
     @info "Polarisation $name" peak = round(maximum(-imag.(χ)); digits = 6) ω_at_peak = omega_grid[argmax(-imag.(χ))]
 end
 
-# Polarisation-summed (isotropic) intensity.
-chi_iso = sum(s.tensor for s in specs) ./ 3
-@info "Isotropic peak" peak = round(maximum(-imag.(chi_iso)); digits = 6) ω_at_peak = omega_grid[argmax(-imag.(chi_iso))]
+# Polarisation-averaged (isotropic) intensity.
+I_iso = (polarise(spec, [1, 0, 0]) .+ polarise(spec, [0, 1, 0]) .+ polarise(spec, [0, 0, 1])) ./ 3
+@info "Isotropic peak" peak = round(maximum(I_iso); digits = 6) ω_at_peak = omega_grid[argmax(I_iso)]
 
 @info "Done. XAS spectra written to nio_xas_{x,y,z}.txt next to this script."

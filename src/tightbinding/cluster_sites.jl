@@ -16,7 +16,7 @@ Return ordered `(cell, site)` pairs: distinct centres first in their supplied
 order, then the remaining images sorted by cell and site. Centres are always
 included, even when absent from `neighbors`. Shared neighbors appear once.
 Site indices retain their meaning in the supplied `positions`; for atomic
-positions, map the selected atoms to orbitals before calling [`finite_cluster`](@ref).
+positions use [`cluster_orbitals`](@ref) to map atoms to Wannier orbitals.
 
 # Example
 ```julia
@@ -66,3 +66,61 @@ function cluster_sites(lattice::AbstractMatrix, positions::AbstractMatrix;
     append!(selected, sort!(collect(images)))
     return selected
 end
+
+"""
+    cluster_orbitals(model, sites, orbital_atoms; positions, atol=1e-8)
+
+Map the `(cell, atom)` pairs from [`cluster_sites`](@ref) to ordered
+`(cell, orbital)` pairs for [`finite_cluster`](@ref). The integer
+`orbital_atoms[i]` assigns Wannier orbital `i` to an atom in the reference
+cell. Orbitals on each atom retain their order in the model.
+
+Columns of `positions` are Cartesian atom positions in Å, defaulting to
+`model.metadata[:atoms].positions`. Each Wannier centre is shifted to
+its nearest periodic image relative to its assigned atom. Two images
+whose distances tie within `atol` Å make the assignment ambiguous.
+"""
+function cluster_orbitals(model::TightBindingModel{D}, sites, orbital_atoms;
+                          positions=nothing, atol::Real=1e-8) where {D}
+    model.lattice === nothing && throw(ArgumentError("cluster_orbitals requires a lattice"))
+    model.centres === nothing && throw(ArgumentError("cluster_orbitals requires Wannier centres"))
+    if positions === nothing
+        atoms = get(model.metadata, :atoms, nothing)
+        hasproperty(atoms, :positions) || throw(ArgumentError("supply Cartesian atom positions in Å"))
+        positions = atoms.positions
+    end
+    isfinite(atol) && atol >= 0 || throw(ArgumentError("atol must be finite and nonnegative"))
+    positions isa AbstractMatrix || throw(ArgumentError("supply Cartesian atom positions as columns"))
+    n = size(positions, 2)
+    x = _geometry_matrix(positions, (D, n), "positions")
+    length(orbital_atoms) == size(model, 1) ||
+        throw(DimensionMismatch("supply one atom index per orbital"))
+    A = SMatrix{D,D,Float64}(model.lattice)
+    geometry = _image_geometry(A)
+    by_atom = [Tuple{NTuple{D,Int},Int}[] for _ in 1:n]
+    for (i, atom) in enumerate(orbital_atoms)
+        atom isa Integer && 1 <= atom <= n || throw(ArgumentError("invalid atom for orbital $i"))
+        d = A * SVector{D}(model.centres[:, i]) - SVector{D}(x[:, atom])
+        images = _nearest_images(<=, d, geometry, atol)
+        length(images) == 1 || throw(ArgumentError("ambiguous periodic image of orbital $i on atom $atom"))
+        push!(by_atom[atom], (only(images), i))
+    end
+    result = Tuple{NTuple{D,Int},Int}[]
+    for (cell, atom) in sites
+        atom isa Integer && 1 <= atom <= n || throw(ArgumentError("invalid cluster atom $atom"))
+        R = _cell_tuple(cell, Val(D))
+        for (shift, i) in by_atom[atom]
+            push!(result, (R .+ shift, i))
+        end
+    end
+    return result
+end
+
+"""
+    finite_cluster(model, sites, orbital_atoms; kwargs...)
+
+Construct an open cluster from selected atom images and an orbital-to-atom
+assignment. Keywords are forwarded to [`cluster_orbitals`](@ref).
+"""
+finite_cluster(model::TightBindingModel, sites, orbital_atoms; kwargs...) =
+    finite_cluster(model, cluster_orbitals(model, sites, orbital_atoms; kwargs...))

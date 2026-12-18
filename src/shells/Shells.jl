@@ -23,6 +23,7 @@ Shell-registry + multiplet-physics layer over `MOADyna.Algebra` and
   (charge-quadrupole moment, dimensionless); `nixs(m, :sA => :sB; theta, phi,
   radial_integrals)` (e^{iq·r} nIXS scattering operator); `radial_integral(...)`
   (Bessel / ⟨rᵏ⟩ radial moments).
+- Spin duplication with `lift_spin(h)` for spin-independent orbital matrices.
 - Basis-change matrices: `to_real(m, :s)` (real cubic harmonics, m-ordered
   per Questaal) and `to_jlmj(m, :s)` (j-coupled via Clebsch-Gordan).
 - Anchor-based onsite-energy solver: `onsite_energies(m; anchors, U, pairs, shells)`.
@@ -30,6 +31,7 @@ Shell-registry + multiplet-physics layer over `MOADyna.Algebra` and
 **Method extensions** (function lives in `MOADyna.Algebra`, this module adds
 `ShellModel` dispatch):
 
+- One-body matrices on selected shells with `onebody(h, m, shells)`.
 - Number `n`, spin `Sx, Sy, Sz, Splus, Sminus, Ssqr`.
 - Density-density `density_density` and full `kanamori`.
 
@@ -44,15 +46,16 @@ module Shells
 # Types we refer to.
 using ..Algebra: FermionSite, Hilbert, AbstractSite, OperatorSum
 # Functions we want to extend with ShellModel methods.
-import ..Algebra: n, Sx, Sy, Sz, Splus, Sminus, Ssqr, density_density, kanamori
+import ..Algebra: onebody, n, Sx, Sy, Sz, Splus, Sminus, Ssqr, density_density, kanamori
 # Functions we use to build operator expressions.
 using ..Algebra: c, cdag
 # Types needed by the basis-restriction DSL.
 using ..Algebra: ParticleCount, Fermionic, n_fermion
 # Extend EagerBasis and basis with ShellModel overloads (import, NOT using).
 import ..Bases: EagerBasis, basis
+import ..PointGroups
 
-using LinearAlgebra: kron
+using LinearAlgebra: Hermitian, I, ishermitian, kron, opnorm, rank
 
 include("parse_tag.jl")
 include("mode_layout.jl")
@@ -74,7 +77,7 @@ export nshells, total
 export Lz, Lplus, Lminus, Lx, Ly, Lsqr
 export Jx, Jy, Jz, Jplus, Jminus, Jsqr
 export LS
-export to_real, to_jlmj
+export to_real, to_jlmj, lift_spin, onebody
 export Akm, hop
 export onsite_energies
 export dipole

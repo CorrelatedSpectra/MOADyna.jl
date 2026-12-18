@@ -3,13 +3,13 @@
 # =====================================================================
 #
 # Resonant inelastic X-ray scattering at the NiO L₃ edge using the same
-# multiplet model as `05_nio_xas.jl`. The RIXS amplitude is
+# multiplet model as `05_nio_xas.jl`. The Kramers–Heisenberg tensor is
 #
-#   F(ω_in, ω_out) = ⟨g| T_out† G_f(ω_out) T_out G_i(ω_in) T_in |g⟩
+#   F(ω_in, ω_out) = ⟨g| T_in† G_i(ω_in)† T_out G_f(ω_out) T_out† G_i(ω_in) T_in |g⟩
 #
 # where G_i is the resolvent of the intermediate-state Hamiltonian (with
 # 2p core hole) and G_f is the resolvent of the final-state Hamiltonian
-# (no core hole). MOADyna's `rixs` builds both resolvents via block Lanczos
+# (no core hole). MOADyna's `rixs` builds both resolvents via Lanczos
 # and contracts them on the (ω_in, ω_out) grid.
 #
 # In this example: T_in = T_x (incident x-polarised), T_out = T_y
@@ -73,7 +73,7 @@ H_int = H_common +
 # space. Ni_2p onsite is set to 0 here so the n_2p = 6 sector matches
 # H_GS exactly (which has no explicit n(:Ni_2p) term — implicit zero).
 # The n_2p = 5 sector of H_final is unphysical (no core-hole potential)
-# but is not exercised: T_out brings the propagated state back to
+# but is not exercised: T_out† brings the propagated state back to
 # n_2p = 6 before G_f acts on it.
 H_final = H_common +
           es_gs.Ni_3d * n(m, :Ni_3d) +
@@ -104,12 +104,12 @@ psi0 = embed(gs.vectors[:, 1], basis_gs => basis_xas)
 # ---------------------------------------------------------------------
 # RIXS — incident x, emitted y, on a grid across the L_3 main edge
 # ---------------------------------------------------------------------
-H_int_sp   = assemble(compile(H_int,   basis_xas), basis_xas)
-H_final_sp = assemble(compile(H_final, basis_xas), basis_xas)
+H_int_sp   = assemble(H_int,   basis_xas)
+H_final_sp = assemble(H_final, basis_xas)
 
 # 11 incident energies covering the L_3 resonance (-6 to 0 eV from
-# absorption-edge centroid), 851 emission energies for energy-loss
-# resolution (0 to 8.5 eV from elastic line).
+# configuration anchor), 851 emission energies for energy-loss
+# resolution (-0.5 to 8.0 eV from elastic line).
 omega_in_grid  = range(-6.0, 0.0; length = 11)
 omega_out_grid = range(-0.5, 8.0; length = 851)
 

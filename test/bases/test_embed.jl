@@ -1,78 +1,22 @@
-using Test
-using MOADyna
-using MOADyna.Bases: EagerBasis, get_state, get_index
+using Test, MOADyna
 
-@testset "embed — d⁸L¹⁰ into superset basis" begin
+@testset "Embedding vectors and blocks" begin
     m = ShellModel([:Ni_3d, :L_3d])
+    d, ligand = nshells(m, :Ni_3d), nshells(m, :L_3d)
+    from = basis(m, d == 8, ligand == 10)
+    to = basis(m, d + ligand == 18)
+    X = randn(ComplexF64, length(from), 3)
+    Y = embed(X, from => to)
+    @test all(Y[:, j] == embed(X[:, j], from => to) for j in axes(X, 2))
+    rows = [get_index(to, get_state(from, i)) for i in 1:length(from)]
+    @test Y[rows, :] == X
+    @test all(iszero, Y[setdiff(1:length(to), rows), :])
+    @test eltype(embed(real(X), from => to)) === Float64
+    @test_throws ArgumentError embed(Y, to => from)
+    @test_throws DimensionMismatch embed(zeros(2), from => to)
 
-    # Smaller basis: d⁸L¹⁰
-    basis_a = EagerBasis(m, nshells(m, :Ni_3d) == 8, nshells(m, :L_3d) == 10)
-    # Bigger basis: d⁸L¹⁰ + d⁹L⁹ + d¹⁰L⁸ (sum restriction = 18)
-    basis_b = EagerBasis(m, nshells(m, :Ni_3d) + nshells(m, :L_3d) == 18)
-
-    psi_a = randn(ComplexF64, length(basis_a))
-    psi_b = embed(psi_a, basis_a => basis_b)
-
-    @test length(psi_b) == length(basis_b)
-    @test sum(abs2, psi_b) ≈ sum(abs2, psi_a)   # norm preserved
-end
-
-@testset "embed — every basis_a entry maps correctly" begin
-    m = ShellModel([:Ni_3d, :L_3d])
-    basis_a = EagerBasis(m, nshells(m, :Ni_3d) == 8, nshells(m, :L_3d) == 10)
-    basis_b = EagerBasis(m, nshells(m, :Ni_3d) + nshells(m, :L_3d) == 18)
-
-    psi_a = randn(ComplexF64, length(basis_a))
-    psi_b = embed(psi_a, basis_a => basis_b)
-
-    # Spot-check: pick a few i, look up the basis_a state in basis_b, verify amplitude matches
-    @test all(begin
-        state = get_state(basis_a, i)
-        j = get_index(basis_b, state)
-        psi_b[j] == psi_a[i]
-    end for i in 1:length(basis_a))
-end
-
-@testset "embed — entries outside basis_a are zero in basis_b" begin
-    m = ShellModel([:Ni_3d, :L_3d])
-    basis_a = EagerBasis(m, nshells(m, :Ni_3d) == 8, nshells(m, :L_3d) == 10)
-    basis_b = EagerBasis(m, nshells(m, :Ni_3d) + nshells(m, :L_3d) == 18)
-
-    psi_a = randn(ComplexF64, length(basis_a))
-    psi_b = embed(psi_a, basis_a => basis_b)
-
-    # All basis_b entries that are NOT in basis_a should be zero
-    a_states = Set(get_state(basis_a, i) for i in 1:length(basis_a))
-    @test all(begin
-        state = get_state(basis_b, j)
-        in(state, a_states) || psi_b[j] == 0
-    end for j in 1:length(basis_b))
-end
-
-@testset "embed — error if basis_a is not a subspace of basis_b" begin
-    m = ShellModel([:Ni_3d])
-    basis_a = EagerBasis(m, nshells(m, :Ni_3d) == 8)
-    basis_b = EagerBasis(m, nshells(m, :Ni_3d) == 7)   # disjoint
-
-    psi_a = randn(ComplexF64, length(basis_a))
-    @test_throws ArgumentError embed(psi_a, basis_a => basis_b)
-end
-
-@testset "embed — error on dimension mismatch" begin
-    m = ShellModel([:Ni_3d])
-    basis_a = EagerBasis(m, nshells(m, :Ni_3d) == 8)
-    basis_b = EagerBasis(m, nshells(m, :Ni_3d) + nshells(m, :Ni_3d) == 0)  # tiny
-
-    @test_throws DimensionMismatch embed(zeros(ComplexF64, 999), basis_a => basis_b)
-end
-
-@testset "embed — preserves real-typed input" begin
-    m = ShellModel([:Ni_3d])
-    basis_a = EagerBasis(m, nshells(m, :Ni_3d) == 5)
-    basis_b = EagerBasis(m, nshells(m, :Ni_3d) in 4:6)
-
-    psi_a = rand(Float64, length(basis_a))
-    psi_b = embed(psi_a, basis_a => basis_b)
-    @test eltype(psi_b) == Float64
-    @test sum(abs2, psi_b) ≈ sum(abs2, psi_a)
+    a, b = FermionSite{1}(:a), FermionSite{1}(:b)
+    ab = basis(Hilbert(:a => a, :b => b))
+    ba = basis(Hilbert(:b => b, :a => a))
+    @test_throws ArgumentError embed(ones(4), ab => ba)
 end

@@ -17,11 +17,11 @@ using LinearAlgebra
     result = bandstructure(model, path)
     @test result.path === path
     @test size(result.energies) == (2, 10)
-    for i in (1, 3, 10)
+    @test all(axes(path.points, 2)) do i
         a = -0.8cospi(2path.points[1, i])
         d = 0.5 + 0.4cospi(2path.points[1, i])
         centre, split = (a + d)/2, sqrt(((a-d)/2)^2 + 0.3^2)
-        @test result.energies[:, i] ≈ [centre-split, centre+split]
+        result.energies[:, i] ≈ [centre-split, centre+split]
     end
     @test_throws ArgumentError kpath(TightBindingModel(Dict((0,) => ones(1, 1))), [0.0 0.5])
     @test_throws ArgumentError bandstructure(model, KPath(nothing, [0.0, 1.0]))

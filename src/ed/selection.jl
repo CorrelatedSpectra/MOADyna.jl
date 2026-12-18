@@ -1,13 +1,11 @@
 """
     SelectedEigen
 
-Eigenstates on a selected basis. `eigen.vectors` uses the coordinates of `basis`.
-`residuals` contains full allowed-space residual norms, including omitted states;
-`residual_norm` is their Euclidean norm, equivalently the block Frobenius norm.
-`iterations` counts outer iterations and `candidate_count` counts nonzero
-external rows in the last residual check (`nothing` if that check was incomplete).
-Full-space Hermiticity is assumed;
-each projected Hamiltonian is checked by `eigen`.
+Eigenpairs in the coordinates of `basis`. Each entry of `residuals` is the
+norm of an eigenpair residual in the full allowed space. `residual_norm` is
+their combined Frobenius norm. `iterations` counts outer iterations and
+`candidate_count` counts nonzero external rows at the last check, or is
+`nothing` if the check was incomplete.
 """
 struct SelectedEigen{E<:LinearAlgebra.Eigen}
     basis::EagerBasis
@@ -20,66 +18,51 @@ end
 
 function _selected_eigenpairs(action, b, n, requested, initial; residual_tol, tol,
                               degen_tol, eig_maxiter, krylovdim, dense_below, threaded)
-    seed = initial === nothing ? nothing : initial[:, 1:min(size(initial, 2), requested)]
-    inner_tol = tol === nothing ? residual_tol / sqrt(2requested) : tol
+    seed = initial === nothing ? nothing : view(initial, :, 1:min(size(initial, 2), requested))
+    inner_tol = tol === nothing ?
+        min(_default_eigen_tol(eltype(action)), residual_tol / sqrt(2requested)) : tol
     E = eigen(action, b; n=requested, x0=seed, tol=inner_tol, degen_tol,
               maxiter=eig_maxiter, krylovdim=max(krylovdim, requested + 2),
               dense_below, threaded)
-    kept = min(n, length(b))
-    while kept < requested && abs(E.values[kept + 1] - E.values[min(n, length(b))]) <= degen_tol
+    kept = min(n, requested)
+    boundary = E.values[kept]
+    while kept < requested && abs(E.values[kept + 1] - boundary) <= degen_tol
         kept += 1
     end
     complete = kept < requested || requested == length(b)
+    kept == requested && return E, complete
     return LinearAlgebra.Eigen(E.values[1:kept], E.vectors[:, 1:kept]), complete
 end
 
 """
-    selected_eigen(H, seed; restrictions, max_states, residual_tol=1e-8,
+    selected_eigen(H, seed; restrictions, max_states,
                    n=1, backend=:matrixfree, kwargs...) -> SelectedEigen
 
-Converge low-energy eigenstates without enumerating the full allowed basis.
-`seed` is a small basis on the same Hilbert space. The required `restrictions`
-keyword defines the allowed physical space (`nothing` permits all states);
-restrictions used to construct the seed are not implicitly retained.
+Find the lowest `n` eigenstates of a Hermitian Hamiltonian by enlarging
+`seed` within the space defined by `restrictions`. Pass `nothing` to allow
+all states. Each iteration adds determinants with the largest omitted
+residuals and reuses the previous eigenvectors as starting columns.
 
-Each iteration solves an exact, fixed selected-space problem, evaluates
-`H*Ψ-Ψ*Diagonal(E)` including omitted states, and adds determinants ranked by
-their residual row norms. Already selected states are retained. `residual_tol`
-bounds the full block Frobenius norm, and therefore every normalized linear
-combination of the returned states. The lowest `n` states of the selected problem
-are requested, including any projected degenerate cluster crossing that boundary
-(`degen_tol=1e-8`). Residual convergence alone cannot certify the multiplicity
-of the full allowed-space spectrum.
-Each enlarged basis starts with at most `n` provisional states. Once their
-full residual passes, the boundary cluster is completed progressively and every
-added member is checked before acceptance.
+Convergence requires the Frobenius norm of `H*Ψ - Ψ*Diagonal(E)`, including
+omitted states, to be at most `residual_tol` (default `1e-8` or the working
+precision tolerance, whichever is larger). The solver includes additional
+states within `degen_tol=1e-8` of the last requested energy. A small residual
+cannot establish that the seed reaches every disconnected symmetry sector.
 
-`max_states` caps the retained basis. `max_candidates=max_states` caps unique
-generated external states before all cancellations are resolved. Each discovery
-worker holds a single-column and a target-block accumulator, each capped at
-`max_candidates`, in addition to the final merge and output storage. Temporary
-storage consequently grows with the thread count. Exceeding either
-limit or `maxiter=50` raises `SelectionConvergenceError` with the latest result.
-An inner Krylov failure raises `ConvergenceError` with that projected solve's
-diagnostics.
+`max_states` limits the basis size. `max_candidates` limits generated states
+before cancellation and defaults to `max_states`. Reaching either limit or
+`maxiter=50` raises [`SelectionConvergenceError`](@ref) with the latest result.
 
-`backend` may be `:matrixfree` or `:sparse`. Inner solves reuse the previous
-eigenvector block. `tol=nothing` allocates half the squared residual budget to
-the inner solve; an explicit `tol` overrides that choice. `eig_maxiter=300`,
-`krylovdim=20`, `dense_below=1024`, and `threaded=:auto` control the same kernels
-as `eigen`. The dense threshold applies only to the sparse backend.
-
-The Hamiltonian must be Hermitian throughout the allowed space. A small residual
-certifies approximate eigenstates, not discovery of the global ground state or
-all degenerate partners. Unseeded disconnected sectors are unreachable.
-Provisional search can also leave some directions of a degenerate seed unexplored;
-use physically appropriate seeds and check stability under their enlargement.
-Ground-state convergence alone does not certify
-a spectrum; transition and response spaces require their own convergence checks.
+The inner solve uses `:matrixfree` or `:sparse`. By default it receives
+at most half the squared residual budget, divided equally among the
+requested roots. Its tolerance is capped at the default for `eigen`.
+Set `tol` to override it. `eig_maxiter`, `krylovdim`, `dense_below` and
+`threaded` control the inner eigensolver.
 """
 function selected_eigen(H::OperatorSum, seed::EagerBasis;
                         restrictions, max_states::Int, max_candidates::Int=max_states,
-                        residual_tol::Real=1e-8, n::Int=1, backend::Symbol=:matrixfree,
+                        residual_tol::Real=max(1e-8, _default_eigen_tol(eltype(H))),
+                        n::Int=1, backend::Symbol=:matrixfree,
                         maxiter::Int=50, tol::Union{Real,Nothing}=nothing,
                         degen_tol::Real=1e-8, eig_maxiter::Int=300,
                         krylovdim::Int=20, dense_below::Int=1024, threaded=:auto)
@@ -90,19 +73,20 @@ function selected_eigen(H::OperatorSum, seed::EagerBasis;
     max_candidates > 0 && maxiter > 0 && eig_maxiter > 0 && krylovdim >= 3 ||
         throw(ArgumentError("candidate/iteration limits must be positive and krylovdim at least 3"))
     isfinite(residual_tol) && residual_tol > 0 || throw(ArgumentError("residual_tol must be finite and positive"))
-    isfinite(degen_tol) && degen_tol >= 0 || throw(ArgumentError("degen_tol must be finite and nonnegative"))
-    tol === nothing || (isfinite(tol) && tol > 0) || throw(ArgumentError("tol must be finite and positive"))
+    _validate_tolerances(tol, degen_tol)
     b = _selected_basis(seed, seed.states; restrictions)
     A = matrixfree(H, b; threaded)
     initial = nothing
+    target_n = n
     for iteration in 1:maxiter
         action = backend === :matrixfree ? A : assemble(A.forward, b)
-        requested = min(length(b), n)
+        # Include a guard level when a previous basis exposed a multiplet.
+        requested = min(length(b), target_n + (target_n > n))
         local E, external, result, projected
         while true
             E, cluster_complete = _selected_eigenpairs(action, b, n, requested, initial;
                 residual_tol, tol, degen_tol, eig_maxiter, krylovdim, dense_below, threaded)
-            projected = A * E.vectors - E.vectors * Diagonal(E.values)
+            projected = action * E.vectors - E.vectors * Diagonal(E.values)
             external = try
                 _external_action(A, E.vectors; restrictions, max_candidates, threaded)
             catch e
@@ -110,14 +94,19 @@ function selected_eigen(H::OperatorSum, seed::EagerBasis;
                 result = SelectedEigen(b, E, fill(Inf, length(E.values)), Inf, iteration, nothing)
                 throw(SelectionConvergenceError(:max_candidates, result))
             end
-            residuals = [hypot(norm(@view(projected[:, j])), norm(@view(external.values[:, j])))
-                         for j in eachindex(E.values)]
+            residuals = Float64[hypot(norm(@view(projected[:, j])), norm(@view(external.values[:, j])))
+                                for j in eachindex(E.values)]
             result = SelectedEigen(b, E, residuals, norm(residuals), iteration, size(external.values, 1))
             isfinite(result.residual_norm) || throw(SelectionConvergenceError(:nonfinite_residual, result))
             result.residual_norm <= residual_tol && length(E.values) >= n || break
             cluster_complete && return result
-            initial = E.vectors
-            requested = min(length(b), max(requested + 1, 2requested))
+            if initial !== nothing && size(initial, 2) > length(E.values)
+                initial[:, 1:length(E.values)] .= E.vectors
+            else
+                initial = E.vectors
+            end
+            # Probe the next level first, then grow the block for larger multiplets.
+            requested = min(length(b), requested == n ? n + 1 : 2requested)
         end
         complete = length(E.values) >= n
         !complete && isempty(external.states) &&
@@ -133,6 +122,7 @@ function selected_eigen(H::OperatorSum, seed::EagerBasis;
             append!(states, @view external.states[(row - 1) * b.nwords + 1:row * b.nwords])
         end
         enlarged = _selected_basis(b, states; restrictions)
+        target_n = max(n, length(E.values))
         initial = _embed_block(E.vectors, b, enlarged)
         b = enlarged
         A = _rebind_action(A, b)

@@ -46,16 +46,4 @@ function _rebind_action(A::MatrixFreeOperator, basis::EagerBasis)
                                index, index, A.threaded)
 end
 
-function _embed_block(X::AbstractMatrix, from::EagerBasis, to::EagerBasis)
-    _same_encoding(from.encoding, to.encoding) ||
-        throw(ArgumentError("embedding requires identical encodings"))
-    size(X, 1) == length(from) || throw(DimensionMismatch("block and source basis disagree"))
-    Y = zeros(eltype(X), length(to), size(X, 2))
-    index = _StateIndex(to)
-    for i in 1:length(from)
-        j = _state_index(index, get_state(from, i))
-        j > 0 || throw(ArgumentError("destination basis omits a source state"))
-        Y[j, :] = X[i, :]
-    end
-    return Y
-end
+_embed_block(X::AbstractMatrix, from::EagerBasis, to::EagerBasis) = embed(X, from => to)

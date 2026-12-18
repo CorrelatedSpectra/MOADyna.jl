@@ -11,7 +11,7 @@ end
 symmetry operations, builds the character table (cross-checked against curated reference
 tables), and derives subduction, projectors, and crystal-field parameters from first
 principles. It covers **42 reference-labelled groups** (32 crystallographic + 10
-non-crystallographic molecular) plus any group you supply generators for. This chapter is the
+non-crystallographic molecular). This chapter is the
 task-oriented tour; the [Point-Group Theory Primer](@ref) appendix is the deeper reference.
 
 ## Constructing a group
@@ -117,7 +117,7 @@ md  = ShellModel([:Ni_3d])
 Hd  = coulomb(md, :Ni_3d; U = 0.0, F = (11.14, 6.87)) +
       0.56 * Akm(md, :Ni_3d, :Oh, [0.6, -0.4])
 bd  = basis(md, nshells(md, :Ni_3d) == 8)
-gsd = eigen(assemble(compile(Hd, bd), bd), bd; n = 1)
+gsd = eigen(Hd, bd; n = 1)
 res = classify_state(gsd.vectors[:, 1], bd, md, pointgroup(:Oh))
 res.dominant_IR
 ```

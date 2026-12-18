@@ -73,7 +73,8 @@ function _wout_centres(text, n, factor)
     length(sections) > 1 || return nothing
     positions = zeros(3, n)
     seen = falses(n)
-    for row in eachmatch(r"WF centre and spread\s+(\d+)\s+\(([^)]+)\)", last(sections))
+    final = first(split(last(sections), "Sum of centres and spreads"; limit=2))
+    for row in eachmatch(r"WF centre and spread\s+(\d+)\s+\(([^)]+)\)", final)
         i = parse(Int, row[1])
         1 <= i <= n && !seen[i] || throw(ArgumentError("invalid or duplicate final Wannier centre in wout"))
         values = _w90_float.(_w90_fields(row[2]))
@@ -115,7 +116,7 @@ function _wannier_geometry(seed, win, n; lattice=nothing, centres=nothing,
     source = nothing
     tau = if centres !== nothing
         source = :user
-        _geometry_matrix(centres, (3, n), "centres")
+        centres
     elseif A === nothing
         nothing
     elseif translated
@@ -123,7 +124,7 @@ function _wannier_geometry(seed, win, n; lattice=nothing, centres=nothing,
         nothing
     else
         xyz = seed * "_centres.xyz"
-        printed = _wout_centres(wout, n, factor)
+        printed = embedded_centres === nothing ? _wout_centres(wout, n, factor) : nothing
         cartesian = if embedded_centres !== nothing
             source = abspath(seed * "_tb.dat")
             embedded_centres

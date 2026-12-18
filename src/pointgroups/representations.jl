@@ -37,13 +37,11 @@ multiplicities and asserting equality across conjugate pairs.
 Returns a vector of `:label => m_Γ` pairs in `G.irreps` order, dropping
 zero-multiplicity rows.
 """
-function subduce(G::PointGroup, ℓ::Int)
+subduce(G::PointGroup, ℓ::Int) = _subduce(G, wignerd_for(G, ℓ))
+
+function _subduce(G, Dl)
     n_elems = length(G.elements)
-    elem_to_class = Vector{Int}(undef, n_elems)
-    for (k, C) in enumerate(G.classes), g in C
-        elem_to_class[g] = k
-    end
-    χ_Dl = ComplexF64[tr(_wignerd_matrix(G.elements[g].matrix, ℓ)) for g in 1:n_elems]
+    χ_Dl = tr.(Dl)
     out = Pair{Symbol, Int}[]
     for ir in G.irreps
         # multiplicity per complex constituent
@@ -52,7 +50,7 @@ function subduce(G::PointGroup, ℓ::Int)
             cir = G.complex_irreps[cid]
             s = ComplexF64(0)
             for g in 1:n_elems
-                s += conj(cir.characters[elem_to_class[g]]) * χ_Dl[g]
+                s += conj(cir.characters[G.elem_class[g]]) * χ_Dl[g]
             end
             m = s / n_elems
             mi = round(Int, real(m))
@@ -84,20 +82,18 @@ function project(G::PointGroup, label::Symbol, ℓ::Int)
     ir_idx === nothing && throw(ArgumentError(
         "no IR labelled :$label in group $(G.name); have " *
         join(string.(getfield.(G.irreps, :label)), ", ")))
-    ir = G.irreps[ir_idx]
+    return _project(G, G.irreps[ir_idx], wignerd_for(G, ℓ))
+end
+
+function _project(G, ir, Dl)
     n_elems = length(G.elements)
-    elem_to_class = Vector{Int}(undef, n_elems)
-    for (k, C) in enumerate(G.classes), g in C
-        elem_to_class[g] = k
-    end
-    dim = 2ℓ + 1
+    dim = size(first(Dl), 1)
     P = zeros(ComplexF64, dim, dim)
     for cid in ir.complex_constituents
         cir = G.complex_irreps[cid]
         Pγ = zeros(ComplexF64, dim, dim)
         for g in 1:n_elems
-            Pγ .+= conj(cir.characters[elem_to_class[g]]) *
-                   _wignerd_matrix(G.elements[g].matrix, ℓ)
+            Pγ .+= conj(cir.characters[G.elem_class[g]]) * Dl[g]
         end
         Pγ .*= cir.dim / n_elems
         P .+= Pγ

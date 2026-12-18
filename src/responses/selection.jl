@@ -28,8 +28,16 @@ struct SelectedResponse{T,L}
 end
 
 function _selected_response_result(b, B, L, shifts, projected, external, iteration, count)
-    overlaps = L === nothing ? zeros(eltype(B), 0, size(B, 2)) :
+    overlaps = if L === nothing
+        zeros(eltype(B), 0, size(B, 2))
+    elseif size(L.R, 1) == size(B, 2)
+        # Full-rank QR gives V'B = [R; 0] for an orthonormal Krylov basis.
+        coefficients = zeros(eltype(B), sum(a -> size(a, 1), L.α), size(B, 2))
+        coefficients[axes(L.R, 1), :] = L.R
+        coefficients
+    else
         reduce(vcat, [L.V_basis[k]' * B for k in eachindex(L.α)])
+    end
     bounds = hypot.(projected, external) ./ abs.(imag.(shifts))
     return SelectedResponse(b, B, L, overlaps, shifts, projected, external, bounds, iteration, count)
 end
@@ -63,13 +71,19 @@ function to_grid(result::SelectedResponse, ω::AbstractVector{<:Real}; Γ::Real,
     isfinite(Γ) && Γ > 0 && isfinite(Eg) && all(isfinite, ω) ||
         throw(ArgumentError("energies must be finite and Γ finite and positive"))
     n = size(result.sources, 2)
-    data = zeros(ComplexF64, n, n, length(ω))
     L = result.lanczos
-    if L !== nothing
+    data = if L === nothing
+        zeros(ComplexF64, n, n, length(ω))
+    elseif size(L.R, 1) == n
+        _cf_grid(L.α, L.β, L.R, ω, w -> w + Eg + im*Γ/2, ComplexF64)
+    else
+        # A discarded source component may overlap later Krylov blocks.
+        values = Array{ComplexF64}(undef, n, n, length(ω))
         for (k, energy) in enumerate(ω)
             W = _block_resolvent_action(L.α, L.β, energy + Eg + im*Γ/2, L.R)
-            mul!(view(data, :, :, k), adjoint(result.overlaps), W)
+            mul!(view(values, :, :, k), adjoint(result.overlaps), W)
         end
+        values
     end
     return GridResponse(data, ω; Eg, Γ)
 end
@@ -82,13 +96,13 @@ function _source_block(source::AbstractVecOrMat{<:Number}, basis)
     return Matrix{promote_type(Float64, eltype(source))}(reshape(source, length(basis), size(source, 2)))
 end
 
-function _response_candidates(A, B, L, shifts, restrictions, max_candidates, threaded, iteration)
+function _response_candidates(A, action, B, L, shifts, restrictions, max_candidates, threaded, iteration)
     count = length(shifts)
     projected, external = fill(Inf, count), fill(Inf, count)
     weights = _StateAccumulator(Float64, A.ket.nwords, count, max_candidates)
     for (k, z) in enumerate(shifts)
         X = _resolvent_from_lanczos(L, z)
-        projected[k] = norm(B - z * X + A * X)
+        projected[k] = norm(B - z * X + action * X)
         try
             outside = _external_action(A, X; restrictions, max_candidates, threaded)
             external[k] = norm(outside.values)
@@ -177,9 +191,10 @@ function selected_response(H::OperatorSum, seed::EagerBasis, sources::AbstractVe
     for iteration in 1:maxiter
         action = backend === :matrixfree ? A : assemble(A.forward, b)
         ishermitian(action) || throw(ArgumentError("projected Hamiltonian must be Hermitian"))
+        action = _prepare_action(action; threaded)
         L = block_lanczos(action, B; krylovdim, max_iter=krylovdim, reorth=:full,
                           tol=0.0, deflate_tol, retain_basis=true, threaded)
-        result, candidates = _response_candidates(A, B, L, zs, restrictions,
+        result, candidates = _response_candidates(A, action, B, L, zs, restrictions,
                                                    max_candidates, threaded, iteration)
         all(isfinite, result.error_bounds) || throw(SelectionConvergenceError(:nonfinite_residual, result))
         all(<=(error_tol), result.error_bounds) && return result

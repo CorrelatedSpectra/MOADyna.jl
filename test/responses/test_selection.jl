@@ -46,6 +46,11 @@
     @test failure isa SelectionConvergenceError && failure.reason == :inner_residual
     @test failure.result.error_bounds[1] ≈ 10.0
 
+    # After QR deflation the weak column can overlap later Krylov vectors.
+    mixed = selected_response(add_hc(cdag(f, 2) * c(f, 1)), seed, weak;
+        restrictions=allowed, shifts, max_states=2, error_tol=0.01, deflate_tol=1e-4)
+    @test to_grid(mixed, [0.2]; Γ=0.6).data[:, :, 1] ≈ weak' * resolvent(mixed, shifts[1])
+
     # A capped recurrence can retain a trailing block outside its tridiagonal.
     failure = try
         selected_response(H, full, source_full[:, 1]; restrictions=allowed,

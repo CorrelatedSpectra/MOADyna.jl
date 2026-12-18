@@ -10,11 +10,8 @@
 """
     LadderKind
 
-A `Symbol` alias used as the `.kind` field of a `LadderEntry`; rarely
-needed directly — inspect it via `entry.kind` when iterating a term's chain.
-
-Symbol identifying the kind of single-mode ladder/spin operator. Drives apply!
-dispatch and adjoint mapping.
+A `Symbol` identifying a ladder or spin operator in a term's chain.
+Read it from `entry.kind`.
 
 | Symbol     | Statistics  | Meaning                              |
 |------------|-------------|--------------------------------------|
@@ -69,11 +66,6 @@ adjoint_kind(k::LadderKind) = _ADJOINT_KIND[k]
 # =====================================================================
 # Single-entry constructors
 # =====================================================================
-#
-# Each returns a single-term OperatorSum (defined in operator_sum.jl).
-# We forward-declare _make_oneterm here; concrete definition lives there.
-
-function _make_oneterm end   # filled in operator_sum.jl
 
 # --- Fermionic ---
 
@@ -113,11 +105,7 @@ Creation operator on the (single) bosonic mode of `site`.
 """
 bdag(site::BosonSite) = _make_oneterm(LadderEntry(:bdag, site, ()))
 
-# --- Constructor adjoints: make c'(...) and b'(...) work ---
-#
-# Julia parses `c'(s, 1)` as `adjoint(c)(s, 1)`. Without these methods,
-# adjoint of the function `c` is undefined and the call errors out. With
-# them, c' is the function cdag and c'(...) returns the creation operator.
+# Julia parses `c'(s, 1)` as `adjoint(c)(s, 1)`.
 Base.adjoint(::typeof(c))    = cdag
 Base.adjoint(::typeof(cdag)) = c
 Base.adjoint(::typeof(b))    = bdag
@@ -127,56 +115,34 @@ Base.adjoint(::typeof(bdag)) = b
 
 """
     Sx(site::SpinSite, mz)
-    Sy(site::SpinSite, mz)
-    Sz(site::SpinSite, mz)
-    Splus(site::SpinSite, mz)
-    Sminus(site::SpinSite, mz)
 
-    Sx(site::FermionSite, orbital_pairs)
-    Sy(site::FermionSite, orbital_pairs)
-    Sz(site::FermionSite, orbital_pairs)
-    Splus(site::FermionSite, orbital_pairs)
-    Sminus(site::FermionSite, orbital_pairs)
-
-Spin operators with two dispatch forms:
-
-**`SpinSite` form** — single-`mz` spin operators on a `SpinSite`. The `mz`
-argument selects which local Hilbert sub-space the operator acts on
-(`-S ≤ mz ≤ S`).
-
-**`FermionSite` form** — spin component summed over a list of
-`(dn_idx, up_idx)` orbital-mode pairs on a `FermionSite`, where each tuple
-gives the 1-based mode indices for the spin-down and spin-up electrons of one
-orbital:
-
-    Sz     = (1/2) Σ_α (n(α,↑) − n(α,↓))
-    S₊     = Σ_α c†(α,↑) c(α,↓)
-    S₋     = (S₊)†
-    Sx     = (1/2)(S₊ + S₋)
-    Sy     = (−i/2)(S₊ − S₋)
-
-The `FermionSite` methods are defined in `interactions.jl`.
+Apply the x component of spin to the input projection `mz`.
+For the full spin vector summed over projections, use [`S`](@ref).
 """
 function Sx(site::SpinSite, mz)
     canon = normalize_label(site, mz)
     return _make_oneterm(LadderEntry(:Sx, site, canon))
 end
 
+"Apply the y component of spin to the input projection `mz` of a `SpinSite`."
 function Sy(site::SpinSite, mz)
     canon = normalize_label(site, mz)
     return _make_oneterm(LadderEntry(:Sy, site, canon))
 end
 
+"Return `mz` times the projector onto that spin projection of a `SpinSite`."
 function Sz(site::SpinSite, mz)
     canon = normalize_label(site, mz)
     return _make_oneterm(LadderEntry(:Sz, site, canon))
 end
 
+"Raise the input projection `mz` by one on a `SpinSite`, with the spin ladder amplitude."
 function Splus(site::SpinSite, mz)
     canon = normalize_label(site, mz)
     return _make_oneterm(LadderEntry(:Splus, site, canon))
 end
 
+"Lower the input projection `mz` by one on a `SpinSite`, with the spin ladder amplitude."
 function Sminus(site::SpinSite, mz)
     canon = normalize_label(site, mz)
     return _make_oneterm(LadderEntry(:Sminus, site, canon))

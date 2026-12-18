@@ -21,28 +21,17 @@ function bilayer_cluster(model, orbital_atoms; radius=2.5)
     A = model.lattice
     atoms = model.metadata[:atoms].positions
     sites = cluster_sites(A, atoms; centres=[4, 5], neighbors=6:12, radius)
-    centres = A * model.centres
-    images = [Tuple(round.(Int, A \ (atoms[:, orbital_atoms[i]] - centres[:, i])))
-              for i in eachindex(orbital_atoms)]
-    offsets = [norm(centres[:, i] + A*collect(images[i]) - atoms[:, orbital_atoms[i]])
-               for i in eachindex(orbital_atoms)]
-    # This bound certifies a unique closest image for each declared atom.
-    @assert maximum(offsets) < minimum(svdvals(A))/2
-    selection = [(cell .+ images[i], i) for (cell, site) in sites
-                 for i in findall(==(site), orbital_atoms)]
+    cluster = finite_cluster(model, sites, orbital_atoms)
     positions = reduce(hcat, [atoms[:, site] + A*collect(cell) for (cell, site) in sites])
-    return finite_cluster(model, selection), positions
+    return cluster, positions
 end
 
-"""Keep the ten direct ligand combinations and order each shell as real d harmonics."""
+"""Keep both Ni d shells and the ten directly coupled ligands in WIEN2Wannier order."""
 function reduced_cluster(cluster)
     rotated = ligand_basis(cluster, 1:10)
     length(rotated.direct) == 10 || error("this example requires ten independent ligand combinations")
-    # WIEN2Wannier: xy,xz,yz,x²−y²,z². ShellModel: xy,yz,z²,xz,x²−y².
-    permutation = vcat([1, 3, 5, 2, 4], [6, 8, 10, 7, 9],
-                       [11, 13, 15, 12, 14], [16, 18, 20, 17, 19])
-    h = rotated.hamiltonian[permutation, permutation]
-    return h, rotated
+    keep = 1:last(rotated.direct)
+    return rotated.hamiltonian[keep, keep], rotated
 end
 
 """Add atomic Ni interactions to the twenty-orbital double cluster (energies in eV)."""
@@ -58,19 +47,9 @@ function interacting_cluster(h; Udd=6.0, Upd=7.5, Delta=0.5, slater_scale=0.8)
             cubic[i, i] += shift
         end
     end
-    transform = zeros(ComplexF64, 40, 40)
-    for (i, shell) in enumerate(shells)
-        indices = 10i-9:10i
-        transform[indices, indices] = to_real(m, shell)
-    end
-    spherical = transform * kron(cubic, Matrix{Float64}(I, 2, 2)) * transform'
-    # Remove only rounding noise from the unitary transformations.
-    tolerance = size(spherical, 1) * eps(Float64) * opnorm(spherical, Inf)
-    @assert norm(spherical-spherical', Inf) <= tolerance
-    spherical = (spherical+spherical')/2
-    spherical[abs.(spherical) .< tolerance] .= 0
-    modes = [(site_of(m, shell), i) for shell in shells for i in 1:10]
-    H_gs = onebody(spherical, modes)
+    transform = to_real(m, shells; order=(:xy, :xz, :yz, :x2y2, :z2))
+    spherical = transform * lift_spin(cubic) * transform'
+    H_gs = onebody(spherical, m, shells; hermitian=true)
     Fdd = slater_scale .* (12.233, 7.597)
     for shell in (:NiA_3d, :NiB_3d)
         H_gs += coulomb(m, shell; U=Udd, F=Fdd) + 0.083LS(m, shell)

@@ -1,14 +1,4 @@
-# =====================================================================
-# Spectroscopy validation — σ(ω) and S(q,ω) wrappers vs dense Lehmann
-# =====================================================================
-#
-# Validates the two Layer-5 spectroscopy wrappers shipped in Plan 2e,
-#   MOADyna.Spectroscopy.optical_conductivity(...)   → regular Re σ_αβ(ω>0)
-#   MOADyna.Spectroscopy.dynamical_structure_factor(...) → S(q,ω) (full ω)
-# against INDEPENDENT dense Lehmann-sum references built here by direct
-# diagonalisation of the conserved sector (`eigen`), without touching the
-# block-Lanczos / continued-fraction path inside `correlator`.
-#
+# Independent dense Lehmann sums for the optical conductivity and structure factor.
 # Physics contract (e = ℏ = k_B = 1, β = 1/T):
 #
 #   Re σ_αβ(ω,T) = factor(ω,T) · (−Im Λ_αβ(ω,T)) / (ω·V),     ω > 0,
@@ -16,7 +6,7 @@
 #   S(q,ω,T)     = −Im C(q,ω,T) / π,                          (full ω grid)
 #
 # where Λ_αβ = C_αβ = ⟨A_a†(z−H)⁻¹A_b⟩ is the one-sided neutral correlator,
-# z = ω + E_m − H + iΓ/2, A = j (σ) or A = O_q (S). At finite T the dense
+# z = ω + E_m + iΓ/2, A = j (σ) or A = O_q (S). At finite T the dense
 # reference is the Boltzmann-weighted same-sector thermal average
 #   C(ω,T) = (1/Z) Σ_m e^{−βE_m} ⟨m|A†(ω+E_m−H+iΓ/2)⁻¹A|m⟩,  Z = Σ_m e^{−βE_m},
 # summed over the eigenstates |m⟩ of the single conserved sector H.
@@ -24,7 +14,7 @@
 # ---------------------------------------------------------------------
 # σ system — half-filled 2-site Hubbard dimer, N=2 / Sz=0 sector (U=4, t=1),
 #   paramagnetic ↑-bond current  j = i·t·(c†_{1↑}c_{2↑} − c†_{2↑}c_{1↑}),
-#   Hermitian, e=ℏ=1 (mirrors test/spectroscopy/test_conductivity.jl).
+#   Hermitian, e=ℏ=1.
 #   Volume V = 2.0.
 #
 # χ system — 4-site spin-1/2 Heisenberg chain, periodic BC,
@@ -57,7 +47,7 @@ using LinearAlgebra
 using MOADyna
 using MOADyna.Spectroscopy: optical_conductivity, dynamical_structure_factor
 
-@testset "σ / S(q,ω) wrappers vs dense Lehmann (2e)" begin
+@testset "σ / S(q,ω) wrappers vs dense Lehmann" begin
 
     # =================================================================
     # σ system — Hubbard dimer bond current

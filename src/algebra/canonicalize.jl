@@ -1,5 +1,5 @@
 # =====================================================================
-# Canonicalize — Tier-2 normal ordering for operator chains
+# Canonical ordering of ladder and spin operators
 # =====================================================================
 #
 # Within each statistics group (fermionic, bosonic, spin), operators are
@@ -9,9 +9,7 @@
 #                generate an additional δ (constant) term.
 #   - Bosonic:   bdag's left, b's right; sorted similarly. Same-mode
 #                swaps generate a +δ constant term, no sign flip.
-#   - Spin:      different sites commute and are sorted; same-site spin
-#                operators are LEFT IN USER ORDER (Tier-2 does not apply
-#                [S+,S-]=2Sz; that's Tier 3 / `normal_order` in layer 2).
+#   - Spin:      different sites commute. Keep the original order within a site.
 #
 # Across statistics groups, operators commute and are sorted in canonical
 # group order: fermionic < bosonic < spin.
@@ -20,27 +18,16 @@
 # consequence of normal ordering.
 
 """
-    canonicalize(chain) -> Vector{Tuple{Float64, Chain}}
+    canonicalize(chain) -> Vector{Tuple{Int, Chain}}
 
-Apply Tier-2 canonicalization to a chain. Returns a list of
-`(coefficient_factor, canonical_chain)` pairs whose sum is algebraically
-equal to the input chain (treated as the product of its entries).
-
-A list is returned because (anti)commutators can spawn additional shorter
-chains. An empty list means the chain reduces to zero.
+Return the signed, normally ordered chains representing the input product.
+Contractions can yield several terms. An empty list represents zero.
 """
 function canonicalize(chain::Chain)
-    return _canonicalize(chain, 1.0)
+    return _canonicalize!(Tuple{Int, Chain}[], chain, 1)
 end
 
-# Recursive worker; carries a running coefficient factor.
-function _canonicalize(chain::Chain, coef::Real)
-    out = Tuple{Float64, Chain}[]
-    _canonicalize!(out, chain, Float64(coef))
-    return out
-end
-
-function _canonicalize!(out::Vector{Tuple{Float64, Chain}}, chain::Chain, coef::Float64)
+function _canonicalize!(out::Vector{Tuple{Int, Chain}}, chain::Chain, coef::Int)
     n = length(chain)
     if n <= 1
         push!(out, (coef, chain))
@@ -52,16 +39,12 @@ function _canonicalize!(out::Vector{Tuple{Float64, Chain}}, chain::Chain, coef::
         a = chain[i]; b = chain[i + 1]
         if _should_swap(a, b)
             # Optional constant term from (anti)commutator on same-mode complementary pair
-            cterm = _swap_constant(a, b)
-            if cterm != 0
-                shorter = _drop_two(chain, i)
-                _canonicalize!(out, shorter, coef * cterm)
+            if _same_mode(a, b) && ((a.kind === :c && b.kind === :cdag) ||
+                                    (a.kind === :b && b.kind === :bdag))
+                _canonicalize!(out, _drop_two(chain, i), coef)
             end
-            # Swapped chain (always emitted)
-            sgn = _swap_sign(a, b)
-            swapped = _swap_two(chain, i)
-            _canonicalize!(out, swapped, coef * sgn)
-            return out
+            sign = _is_fermionic(a) && _is_fermionic(b) ? -coef : coef
+            return _canonicalize!(out, _swap_two(chain, i), sign)
         end
     end
 
@@ -97,13 +80,7 @@ end
     k = e.kind
     (k === :cdag || k === :bdag) && return 0   # creations first within group
     (k === :c    || k === :b)    && return 1   # then annihilations
-    # Spin priority order: Sx < Sy < Sz < S+ < S-  (arbitrary but consistent)
-    k === :Sx     && return 0
-    k === :Sy     && return 1
-    k === :Sz     && return 2
-    k === :Splus  && return 3
-    k === :Sminus && return 4
-    return 99
+    return 2
 end
 
 # Total ordering key for canonical position
@@ -118,52 +95,13 @@ end
 """
     _should_swap(a, b) -> Bool
 
-True if `a` is currently before `b` in the chain but should come after in
-canonical order. Same-site spin operators are NEVER swapped (Tier-2 leaves
-the user's order intact within a site).
+Compare entries in canonical order, keeping same-site spins in input order.
 """
 function _should_swap(a::LadderEntry, b::LadderEntry)
-    # Same-site spin pairs: do not swap (Tier 2 punt)
-    if _is_spin(a) && _is_spin(b) && name(a.site) == name(b.site)
-        return false
+    if _is_spin(a) && _is_spin(b)
+        return name(a.site) > name(b.site)
     end
     return _order_key(a) > _order_key(b)
-end
-
-"""
-    _swap_constant(a, b) -> Float64
-
-The constant (δ) generated when swapping `a*b` to `b*a`, for same-mode
-complementary pairs. Zero otherwise.
-"""
-function _swap_constant(a::LadderEntry, b::LadderEntry)
-    _same_mode(a, b) || return 0.0
-    if _is_fermionic(a) && _is_fermionic(b)
-        # c*cdag = δ - cdag*c — when we swap c↔cdag (so a=c, b=cdag)
-        if a.kind === :c && b.kind === :cdag
-            return 1.0
-        end
-        # cdag*c is already canonical, never reached via _should_swap
-    elseif _is_bosonic(a) && _is_bosonic(b)
-        # b*bdag = δ + bdag*b — swap b↔bdag
-        if a.kind === :b && b.kind === :bdag
-            return 1.0
-        end
-    end
-    return 0.0
-end
-
-"""
-    _swap_sign(a, b) -> Float64
-
-Sign factor applied to the swapped term `b*a`. -1 for fermionic
-anticommutation, +1 for everything else.
-"""
-function _swap_sign(a::LadderEntry, b::LadderEntry)
-    if _is_fermionic(a) && _is_fermionic(b)
-        return -1.0
-    end
-    return 1.0
 end
 
 """

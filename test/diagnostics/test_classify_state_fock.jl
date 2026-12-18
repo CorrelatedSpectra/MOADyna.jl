@@ -1,86 +1,74 @@
-# test/diagnostics/test_classify_state_fock.jl
-#
-# Fock-space many-body classify_state(ψ, basis, m, G): the LiftedRep apply.
 using Test
 using MOADyna
-using LinearAlgebra: norm, tr
+using LinearAlgebra: norm
 
-@testset "classify_state (many-body Fock apply)" begin
-
-    @testset "closed s-shell → totally symmetric (A1g)" begin
-        m = ShellModel([:H_1s])                  # ℓ=0, 2 modes
-        b = basis(m, nshells(m, :H_1s) == 2)     # one closed-shell determinant
-        @test length(b) == 1
-        G = pointgroup(:Oh)
-        res = MOADyna.classify_state([1.0 + 0im], b, m, G)
-        @test res.dominant_IR == :A1g
-        @test isapprox(res.dominant_weight, 1.0; atol = 1e-8)
+@testset "Spatial symmetry of many-body states" begin
+    G = pointgroup(:Oh)
+    m = ShellModel(:Ni_3d)
+    H = coulomb(m, :Ni_3d; U=0.0, F=(11.14, 6.87)) + Akm(m, :Ni_3d, :Oh, [0.6, -0.4])
+    gs = eigen(H, m; restrictions=nshells(m, :Ni_3d) == 8, n=3)
+    @test maximum(abs, diff(gs.values)) < 1e-6
+    @test all(1:3) do i
+        res = classify_state(gs, m, G; state=i)
+        res.dominant_IR == :A2g && isapprox(res.dominant_weight, 1; atol=1e-6)
     end
 
-    @testset "cubic d⁸ ground term → ³A₂g (spatial A2g)" begin
-        # Spin-independent cubic d-shell: no SOC, no field ⇒ Û(g) is a real
-        # symmetry. Ni²⁺ d⁸ in Oh has the ³A₂g ground term.
-        m = ShellModel([:Ni_3d])
-        H = coulomb(m, :Ni_3d; U = 0.0, F = (11.14, 6.87)) +
-            1.0 * Akm(m, :Ni_3d, :Oh, [0.6, -0.4])
-        b   = basis(m, nshells(m, :Ni_3d) == 8)
-        Hsp = assemble(compile(H, b), b)
-        gs  = eigen(Hsp, b; n = 3)
-        G   = pointgroup(:Oh)
-        # 3-fold degenerate (spin triplet); every partner is spatial A2g.
-        @test isapprox(gs.values[1], gs.values[2]; atol = 1e-6)
-        @test isapprox(gs.values[2], gs.values[3]; atol = 1e-6)
-        for i in 1:3
-            res = MOADyna.classify_state(gs.vectors[:, i], b, m, G)
-            @test res.dominant_IR == :A2g
-            @test isapprox(res.dominant_weight, 1.0; atol = 1e-6)
-        end
+    # One d electron gives Eg ⊕ T2g for each spin.
+    b = basis(m, nshells(m, :Ni_3d) == 1)
+    @test length(b) == 10
+    χ = zeros(ComplexF64, length(G.elements))
+    for i in 1:length(b)
+        ei = zeros(ComplexF64, length(b))
+        ei[i] = 1
+        χ .+= MOADyna.Diagnostics._lift_matrix_elements(ei, b, m, G)
     end
+    @test Dict(classify_subspace(χ, G)) == Dict(:Eg => 2, :T2g => 2)
 
-    @testset "1-electron d sector: lifted character → subduction (Eg ⊕ T2g)" begin
-        # Exercise the Fock-space apply end-to-end. Build the character of the
-        # full single-electron d sector as χ_S(g) = Σ_i ⟨e_i|Û(g)|e_i⟩, where
-        # each basis vector e_i is one Slater determinant and the matrix
-        # elements come from the SAME lifted apply that classify_state uses
-        # (via _lift_matrix_elements). Classifying χ_S must reproduce the
-        # subduction D² ↓ Oh doubled by spin: 2·(Eg ⊕ T2g) over the 10 states.
-        m = ShellModel([:Ni_3d])
-        b = basis(m, nshells(m, :Ni_3d) == 1)     # 10 one-electron states
-        @test length(b) == 10
-        G = pointgroup(:Oh)
-        N = length(b)
-        nG = length(G.elements)
-        χ = zeros(ComplexF64, nG)
-        for i in 1:N
-            ei = zeros(ComplexF64, N); ei[i] = 1
-            χ .+= MOADyna.Diagnostics._lift_matrix_elements(ei, b, m, G)
-        end
-        sub = MOADyna.classify_subspace(χ, G)
-        d = Dict(sub)
-        @test get(d, :Eg, 0) == 2
-        @test get(d, :T2g, 0) == 2
+    for (tag, count) in ((:Ni_3d, 10), (:H_1s, 2))
+        model = ShellModel(tag)
+        filled = basis(model, nshells(model, tag) == count)
+        res = classify_state(ComplexF64[1], filled, model, G; tol=0)
+        @test res.dominant_IR == :A1g && isapprox(res.dominant_weight, 1; atol=1e-8)
     end
+    @test_throws DimensionMismatch classify_state([1.0], b, m, G)
+    @test_throws ArgumentError classify_state(zeros(length(b)), b, m, G)
+    @test_throws ArgumentError classify_state(ones(length(b)), b, ShellModel(:H_1s), G)
+end
 
-    @testset "filled d¹⁰ shell → A1g (10×10 determinant, all fermion signs)" begin
-        # A closed shell is a single Slater determinant; its rotation is one
-        # full (per-spin 5×5, combined 10×10) determinant per group element.
-        # The result is exactly A1g, weight 1, only if every fermion sign and
-        # the improper-rotation parity (-1)^ℓ are correct.
-        m = ShellModel([:Ni_3d])
-        b = basis(m, nshells(m, :Ni_3d) == 10)   # the single d¹⁰ state
-        @test length(b) == 1
-        G = pointgroup(:Oh)
-        res = MOADyna.classify_state([1.0 + 0im], b, m, G)
-        @test res.dominant_IR == :A1g
-        @test isapprox(res.dominant_weight, 1.0; atol = 1e-8)
-    end
+@testset "Spectator bath across packed words" begin
+    m = ShellModel(:H_1s)
+    bath = FermionSite{65}(:bath)
+    h = Hilbert(:bath => bath) ⊗ m.hilbert
+    b = basis(h, n_fermion([bath]) == 1, nshells(m, :H_1s) == 2)
+    @test b.nwords == 2 && length(b) == 65
+    ψ = ones(length(b)) / sqrt(length(b))
+    @test classify_state(ψ, b, m, pointgroup(:Oh)).dominant_weight ≈ 1
+    @test only(configuration_weights(ψ, b, m; group_by=(:H_1s,))).second ≈ 1
+end
 
-    @testset "dimension + zero-norm guards" begin
-        m = ShellModel([:H_1s])
-        b = basis(m, nshells(m, :H_1s) == 2)
-        G = pointgroup(:Oh)
-        @test_throws DimensionMismatch MOADyna.classify_state([1.0+0im, 2.0+0im], b, m, G)
-        @test_throws ArgumentError MOADyna.classify_state([0.0+0im], b, m, G)
-    end
+@testset "Selected determinants and projected symmetry weight" begin
+    m = ShellModel(:H_1s, :Ni_3d)
+    s, d = site_of(m, :H_1s), site_of(m, :Ni_3d)
+    r = n_fermion(m.hilbert) == 1
+    full = basis(m, r)
+    seed = MOADyna.Bases._selected_basis(full, UInt64[1,4]; restrictions=r)
+    H = -n(s, 1) + 1e-5add_hc(cdag(s, 1) * c(d, 1))
+    sel = selected_eigen(H, seed; restrictions=r, max_states=2, n=2)
+    G = pointgroup(:Oh)
+    @test classify_state(sel, m, G).dominant_IR == :A1g
+    @test_throws ErrorException classify_state(sel, m, G; tol=1e-12)
+    @test_throws ErrorException classify_state(sel, m, G; state=2)
+    @test first(configuration_weights(sel, m; group_by=(:H_1s,))).first == (H_1s=1,)
+    ops = ["n" => n(s, 1)]
+    @test expectation_table(sel, ops) == expectation_table(sel.eigen, sel.basis, ops)
+    @test_throws ArgumentError configuration_weights(sel, full, m; group_by=(:H_1s,))
+    @test_throws ArgumentError classify_state(sel, full, m, G)
 
+    # A rotation about y mixes each m=±1 orbital with m=0, but leaves p_y invariant.
+    p = ShellModel(:O_2p)
+    r = n_fermion(p.hilbert) == 1
+    b = MOADyna.Bases._selected_basis(basis(p, r), UInt64[1, 16]; restrictions=r)
+    Y = rotate(pointgroup(:C3), [1 0 0; 0 0 1; 0 -1 0])
+    @test classify_state([1.0, 1.0], b, p, Y).dominant_weight ≈ 1
+    @test_throws ErrorException classify_state([1.0, -1.0], b, p, Y)
 end

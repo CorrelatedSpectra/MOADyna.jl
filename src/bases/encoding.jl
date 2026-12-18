@@ -1,17 +1,6 @@
 # =====================================================================
 # EncodingMap — site/label/mode → bit position in packed Vector{UInt64}
 # =====================================================================
-#
-# For a Hilbert with sites s_1, …, s_K, the encoding lays out per-mode bit
-# spans contiguously in a flat bit-string and packs them into a UInt64 word
-# vector:
-#
-#   - FermionSite{N}:  N bits, 1 per mode (occupation 0/1)
-#   - BosonSite{Nmax}: ⌈log₂(Nmax+1)⌉ bits per site (occupation 0..Nmax)
-#   - SpinSite{S}:     ⌈log₂(2S+1)⌉ bits per site, encoding mz - (-S)
-#                      (so 0 ↔ mz=-S, monotone increasing).
-#
-# nwords = ⌈total_bits / 64⌉.
 
 # --- Per-mode entry inside the EncodingMap ---
 
@@ -46,17 +35,13 @@ A precomputed mapping from `(site_name, canonical_label) → ModeEntry`, plus
 the global `nwords` count and the total bit width. Built once at basis
 construction and consumed by `compile` and the basis enumerator.
 
-Spans never straddle a UInt64 word boundary — the layout pads to the next
-word when a span would not fit. Most realistic problems (≤ 64 fermionic
-modes, or ≤ 21 boson sites with 3-bit spans) fit in `nwords == 1`.
+Each mode fits in a single 64-bit word. Sites of at most 64 bits start
+on the next word if they would straddle a boundary. Larger fermionic
+sites fill consecutive bits across as many words as needed.
 """
 struct EncodingMap
     entries::Dict{Tuple{Symbol, Tuple}, ModeEntry}   # (site_name, label) → entry
     site_kind::Dict{Symbol, Symbol}                  # site_name → :fermion/:boson/:spin
-    site_nbits::Dict{Symbol, Int}                    # per-site total bit count (sum of mode nbits)
-    site_word_idx::Dict{Symbol, Int}                 # first word containing the site's span
-    site_bit_offset::Dict{Symbol, Int}               # first bit of the site's span (within word)
-    site_max_vals::Dict{Symbol, Vector{Int}}         # per-mode max_val, in mode order
     nwords::Int
     total_bits::Int
 end
@@ -64,11 +49,6 @@ end
 function EncodingMap(hilbert::Hilbert)
     entries = Dict{Tuple{Symbol, Tuple}, ModeEntry}()
     site_kind = Dict{Symbol, Symbol}()
-    site_nbits = Dict{Symbol, Int}()
-    site_word_idx = Dict{Symbol, Int}()
-    site_bit_offset = Dict{Symbol, Int}()
-    site_max_vals = Dict{Symbol, Vector{Int}}()
-
     bit_cursor = 0     # global bit position into the packed state
 
     for (site_name, site) in pairs(hilbert)
@@ -76,46 +56,24 @@ function EncodingMap(hilbert::Hilbert)
         site_kind[site_name] = kind
         site_total = encoding_bits(site)
 
-        # Reserve the site's span; pad to the next word boundary if it would
-        # straddle. Padding keeps every mode addressable inside a single word.
-        word_idx_0based  = bit_cursor ÷ 64
-        bit_in_word      = bit_cursor % 64
-        if bit_in_word + site_total > 64
-            bit_cursor   = (word_idx_0based + 1) * 64
-            word_idx_0based  = bit_cursor ÷ 64
-            bit_in_word      = 0
+        offset = bit_cursor % 64
+        if offset > 0 && site_total <= 64 && offset + site_total > 64
+            bit_cursor += 64 - offset
         end
-        site_word_idx[site_name]    = word_idx_0based + 1   # 1-based
-        site_bit_offset[site_name]  = bit_in_word
-        site_nbits[site_name]       = site_total
-
-        # Per-mode entries.
-        max_vals = Int[]
-        for (canon_label, span) in _mode_spans(site)
-            mode_bit_off = bit_in_word + span.offset_in_site
-            entry = ModeEntry(site_name, canon_label,
-                              word_idx_0based + 1, mode_bit_off,
-                              span.nbits, span.max_val, kind)
-            entries[(site_name, canon_label)] = entry
-            push!(max_vals, span.max_val)
+        for (label, span) in _mode_spans(site)
+            offset = bit_cursor % 64
+            if offset + span.nbits > 64
+                bit_cursor += 64 - offset
+            end
+            entries[(site_name, label)] = ModeEntry(site_name, label,
+                bit_cursor ÷ 64 + 1, bit_cursor % 64, span.nbits, span.max_val, kind)
+            bit_cursor += span.nbits
         end
-        site_max_vals[site_name] = max_vals
-
-        bit_cursor += site_total
     end
-
-    nwords = bit_cursor == 0 ? 1 : ((bit_cursor - 1) ÷ 64) + 1
-    return EncodingMap(entries, site_kind, site_nbits, site_word_idx,
-                       site_bit_offset, site_max_vals, nwords, bit_cursor)
+    return EncodingMap(entries, site_kind, max(1, cld(bit_cursor, 64)), bit_cursor)
 end
 
-# --- Per-site mode-span helpers --------------------------------------------
-
-# Internal: a (canonical_label, span) iterator describing each mode within a
-# site, where span tells us its offset inside the site's bit run, its bit
-# width, and the max value it can hold.
 struct _ModeSpan
-    offset_in_site::Int
     nbits::Int
     max_val::Int
 end
@@ -124,28 +82,9 @@ _site_kind(::FermionSite) = :fermion
 _site_kind(::BosonSite)   = :boson
 _site_kind(::SpinSite)    = :spin
 
-function _mode_spans(s::FermionSite{N}) where {N}
-    # One mode per bit. Mode 1 occupies bit 0 of the site span, mode 2 bit 1,
-    # etc. `label` is the canonical 1-tuple `(i,)`.
-    return [((Int(i),), _ModeSpan(i - 1, 1, 1)) for i in 1:N]
-end
-
-function _mode_spans(s::BosonSite{Nmax}) where {Nmax}
-    nbits = encoding_bits(s)
-    return [((), _ModeSpan(0, nbits, Nmax))]
-end
-
-function _mode_spans(s::SpinSite{Sval}) where {Sval}
-    # Single mz axis, encoded as mz - (-S) ∈ 0:2S. The canonical label is the
-    # mz value itself (Rational{Int}); but spin LadderEntries also act on a
-    # specific mz, which selects |mz⟩ within the local Hilbert. For encoding
-    # purposes there is one mode per site; we return a single entry under
-    # the empty-tuple label so the encoding-lookup ignores the LadderEntry's
-    # mz value (the operator dispatches on it during apply, not on encoding).
-    nbits = encoding_bits(s)
-    max_val = Int(2 * Sval)
-    return [((), _ModeSpan(0, nbits, max_val))]
-end
+_mode_spans(s::FermionSite) = (((i,), _ModeSpan(1, 1)) for i in mode_labels(s))
+# A spin projection selects a value within one span, just like boson occupation.
+_mode_spans(s::Union{BosonSite,SpinSite}) = (((), _ModeSpan(encoding_bits(s), local_dim(s) - 1)),)
 
 # --- Mode lookup ------------------------------------------------------------
 
@@ -227,13 +166,4 @@ end
         a == c || return a < c
     end
     return false
-end
-
-@inline function _state_equal_flat(buf::AbstractVector{UInt64}, nwords::Int, i::Int, j::Int)
-    oi = (i - 1) * nwords + 1
-    oj = (j - 1) * nwords + 1
-    @inbounds for k in 0:nwords-1
-        buf[oi + k] == buf[oj + k] || return false
-    end
-    return true
 end

@@ -14,17 +14,15 @@
                0.3cdag(f, 3) * c(f, 2) + 0.4cdag(f, 4) * c(f, 2))
     A = matrixfree(H, seed)
     X = ComplexF64[1 0.2im; -0.4 1]
-    reference = matrixfree(H, full) * reduce(hcat, [embed(X[:, j], seed => full) for j in 1:2])
-    for threaded in (false, true)
-        external = B._external_action(A, X; restrictions=allowed, max_candidates=2, threaded)
-        @test external.states == UInt64[4, 8]
-        @test external.values ≈ reference[3:4, :]
-        Q = ComplexF64[1 im; im 1] / sqrt(2)
-        rotated = B._external_action(A, X * Q; restrictions=allowed, max_candidates=2, threaded)
-        @test [norm(row) for row in eachrow(rotated.values)] ≈ [norm(row) for row in eachrow(external.values)]
-        @test_throws B._CandidateLimit B._external_action(A, X;
-            restrictions=allowed, max_candidates=1, threaded)
-    end
+    reference = assemble(H, full) * embed(X, seed => full)
+    external = B._external_action(A, X; restrictions=allowed, max_candidates=2, threaded=false)
+    parallel = B._external_action(A, X; restrictions=allowed, max_candidates=2, threaded=true)
+    @test external.states == parallel.states == UInt64[4, 8]
+    @test external.values ≈ parallel.values ≈ reference[3:4, :]
+    Q = ComplexF64[1 im; im 1] / sqrt(2)
+    rotated = B._external_action(A, X * Q; restrictions=allowed, max_candidates=2)
+    @test rotated.values ≈ external.values * Q
+    @test_throws B._CandidateLimit B._external_action(A, X; restrictions=allowed, max_candidates=1)
     # Distinct chains can cancel on the selected source state.
     cancel = cdag(f, 3) * c(f, 1) - cdag(f, 3) * c(f, 1) * n(f, 1)
     external = B._external_action(matrixfree(cancel, seed), X;

@@ -27,7 +27,6 @@
     end
 
     @testset "two fermion sites with disjoint particle restrictions" begin
-        # T3-style: independent up-channel and down-channel particle counts.
         s_up = FermionSite{4}(:up)
         s_dn = FermionSite{4}(:dn)
         h = Hilbert(:up => s_up, :dn => s_dn)
@@ -89,74 +88,30 @@
         @test basis_id(b1) != basis_id(b2)
     end
 
-    @testset "overlapping restrictions on same modes are unioned" begin
-        # Hubbard-style fixed-N + Sz-resolved sector on a single FermionSite{4}:
-        # n_fermion == 2 AND Σ wᵢ nᵢ == 0 with weights [+1, -1, +1, -1].
-        # The two restrictions touch the same modes; the planner unions them
-        # into one partition and filters candidates against both.
-        s = FermionSite{4}(:s)
-        h = Hilbert(:s => s)
-        w = WeightedParticleCount([s], [1, -1, 1, -1])
-        b = EagerBasis(h, n_fermion(h) == 2, w == 0)
-        # Hand-counted Sz=0, n=2 states (modes 1=up,2=dn,3=up,4=dn):
-        # (1,1,0,0), (0,1,1,0), (1,0,0,1), (0,0,1,1).
-        @test length(b) == 4
-        bits_per_state = [digits(Int(get_state(b, i)[1]), base=2, pad=4)
-                          for i in 1:length(b)]
-        @test all(sum(bits) == 2 for bits in bits_per_state)
-        @test all(bits[1] - bits[2] + bits[3] - bits[4] == 0
-                  for bits in bits_per_state)
+    @testset "Grouped shell counts with a spin filter" begin
+        a, b = FermionSite{4}(:a), FermionSite{4}(:b)
+        h = Hilbert(:a => a, :b => b)
+        total = n_fermion(h) == 4
+        shell = n_fermion([a]) in 1:2
+        spin = WeightedParticleCount([a, b], repeat([-1, 1], 4)) == 0
+        expected = UInt64[x for x in 0:255 if count_ones(x) == 4 &&
+                          count_ones(x & 0x0f) in 1:2 && count_ones(x & 0x55) == 2]
+        @test all(basis(h, rs...).states == expected
+                  for rs in ((total, shell, spin), (spin, shell, total)))
+        @test basis(h, shell, total).states == basis(h, total, shell).states
     end
 
-    @testset "popcount-with-filter is order-independent for multi-POPCOUNT" begin
-        # Two FermionSite{2} sites, two POPCOUNT restrictions:
-        #   (a) total n_fermion == 2 (covers all 4 modes)
-        #   (b) n_fermion(s1) == 1   (covers only the 2 modes of s1)
-        # The merged partition has both. The walker must pick the COVERING
-        # POPCOUNT (a) as the enumeration driver, not whichever appears first
-        # in `p.restrictions`. Subset POPCOUNT (b) is just another filter.
-        s1 = FermionSite{2}(:s1)
-        s2 = FermionSite{2}(:s2)
-        h = Hilbert(:s1 => s1, :s2 => s2)
-        # Expected count: s1 has 1 of 2 fermions, s2 has 1 of 2 → C(2,1)·C(2,1)=4.
-        a = EagerBasis(h, n_fermion(h) == 2, n_fermion([s1]) == 1)
-        b = EagerBasis(h, n_fermion([s1]) == 1, n_fermion(h) == 2)
-        @test length(a) == 4
-        @test length(b) == 4
-        # Same set of states regardless of restriction order.
-        states_a = sort([Tuple(get_state(a, i)) for i in 1:length(a)])
-        states_b = sort([Tuple(get_state(b, i)) for i in 1:length(b)])
-        @test states_a == states_b
-    end
-
-    @testset "popcount-with-filter fast path (Hubbard sectors)" begin
-        # POPCOUNT covers all partition modes plus a WEIGHTED_SUM filter.
-        # 8 modes interpreted as 4 up/down pairs, n=4 ∧ Sz=0 → C(4,2)·C(4,2).
+    @testset "Fixed particle and spin sectors" begin
         s = FermionSite{8}(:s)
         h = Hilbert(:s => s)
-        w = WeightedParticleCount([s], [1, -1, 1, -1, 1, -1, 1, -1])
-
-        b = EagerBasis(h, n_fermion(h) == 4, w == 0)
-        @test length(b) == binomial(4, 2)^2          # = 36
-
-        # n=2 ∧ Sz=0 → C(4,1)·C(4,1) = 16
-        b2 = EagerBasis(h, n_fermion(h) == 2, w == 0)
-        @test length(b2) == binomial(4, 1)^2
-
-        # n=6 ∧ Sz=0 → C(4,3)·C(4,3) = 16
-        b6 = EagerBasis(h, n_fermion(h) == 6, w == 0)
-        @test length(b6) == binomial(4, 3)^2
-
-        # Range-form POPCOUNT: n ∈ 2:6 ∧ Sz=0
-        br = EagerBasis(h, n_fermion(h) ∈ 2:6, w == 0)
-        @test length(br) == sum(binomial(4, k)^2 for k in 1:3)   # n_up=1..3 valid
-
-        # 12-mode scale: n=6 ∧ Sz=0 → C(6,3)·C(6,3) = 400
+        w = WeightedParticleCount([s], repeat([1, -1], 4))
+        @test all(length(basis(h, n_fermion(h) == k, w == 0)) == binomial(4, k÷2)^2
+                  for k in (2, 4, 6))
+        @test length(basis(h, n_fermion(h) in 2:6, w == 0)) == sum(binomial(4, k)^2 for k in 1:3)
         s12 = FermionSite{12}(:s)
         h12 = Hilbert(:s => s12)
-        w12 = WeightedParticleCount([s12], [(-1)^(i+1) for i in 1:12])
-        b12 = EagerBasis(h12, n_fermion(h12) == 6, w12 == 0)
-        @test length(b12) == binomial(6, 3)^2
+        w12 = WeightedParticleCount([s12], repeat([1, -1], 6))
+        @test length(basis(h12, n_fermion(h12) == 6, w12 == 0)) == binomial(6, 3)^2
     end
 
     @testset "suffix-pruned weighted-sum walk" begin
@@ -189,16 +144,8 @@
     end
 
     @testset "popcount enumerator handles 64-mode boundary" begin
-        # Previous Gosper-trick implementation computed `last = UInt64(1) << n`
-        # which wraps to 0 at n == 64, silently emitting an empty basis.
-        # Verify each k-sector at the boundary produces the correct count.
-        s = FermionSite{64}(:s)
-        h = Hilbert(:s => s)
-        @test length(EagerBasis(h, n_fermion(h) == 0))  == 1
-        @test length(EagerBasis(h, n_fermion(h) == 1))  == 64
-        @test length(EagerBasis(h, n_fermion(h) == 2))  == binomial(64, 2)
-        @test length(EagerBasis(h, n_fermion(h) == 63)) == 64
-        @test length(EagerBasis(h, n_fermion(h) == 64)) == 1
+        h = Hilbert(:s => FermionSite{64}(:s))
+        @test all(length(basis(h, n_fermion(h) == k)) == binomial(64, k) for k in (0, 1, 2, 63, 64))
     end
 
     @testset "basis() factory function" begin

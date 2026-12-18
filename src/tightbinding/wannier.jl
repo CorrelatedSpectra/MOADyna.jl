@@ -23,8 +23,12 @@ function _read_wannier_hoppings(file)
     open(file) do io
         header = readline(io)
         combined = endswith(file, "_tb.dat")
-        lattice = combined ? reduce(hcat, [_w90_float.(_w90_line(io)) for _ in 1:3]) : nothing
-        lattice === nothing || size(lattice) == (3, 3) || throw(ArgumentError("tb.dat lattice vectors must have three components"))
+        lattice = if combined
+            rows = [_w90_line(io) for _ in 1:3]
+            all(row -> length(row) == 3, rows) || throw(ArgumentError(
+                "tb.dat lattice vectors must have three components"))
+            _w90_float.(reduce(hcat, rows))
+        end
         n = parse(Int, only(_w90_line(io)))
         nr = parse(Int, only(_w90_line(io)))
         n > 0 && nr > 0 || throw(ArgumentError("Wannier orbital and translation counts must be positive"))
@@ -174,7 +178,8 @@ representatives; these modes require explicit `centres` for geometric operations
 All weights are normalized once into the stored hoppings. The selected route
 and source metadata are recorded in `model.metadata`; projection text is retained
 as input information, without assigning final orbital characters automatically.
-When a win atom block is present, `metadata[:atoms]` contains its `labels` and
+When set in the win file, `metadata[:spinors]` records whether the orbitals
+are spinors. When a win atom block is present, `metadata[:atoms]` contains its `labels` and
 Cartesian `positions` (columns in Å). Labels are preserved as written, including
 numeric labels used by some converters; they need not be chemical symbols.
 This entry describes the source cell and is absent without an atom block;
@@ -212,6 +217,8 @@ function read_wannier90(path::AbstractString; interpolation=:auto, lattice=nothi
     metadata = Dict{Symbol,Any}(:source => abspath(file), :source_version => geometry.version,
         :projections => get(win.blocks, "projections", String[]),
         :centres_source => geometry.centres_source)
+    spinors = _w90_option(win.parameters, "spinors")
+    spinors === nothing || (metadata[:spinors] = spinors)
     atoms = _win_atoms(win, geometry.lattice)
     atoms === nothing || (metadata[:atoms] = atoms)
     blocks, route = if applied === true

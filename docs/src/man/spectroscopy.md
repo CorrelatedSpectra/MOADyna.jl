@@ -13,18 +13,13 @@ frequency-resolved spectrum. It covers two families:
 - **Core-level spectroscopy** — [`xas`](@ref) (X-ray absorption), [`rixs`](@ref)
   (resonant inelastic X-ray scattering), [`fluorescence_yield`](@ref). These use the
   transition operators from the [Multiplets & Standard Operators](@ref) chapter.
-- **Response functions** — [`optical_conductivity`](@ref) (regular ``\operatorname{Re}\sigma_{\alpha\beta}(\omega>0)``) and
-  [`dynamical_structure_factor`](@ref) (``S(\mathbf{q},\omega)``, including the nIXS spectrum). These are
-  thin one-sided wrappers over [`correlator`](@ref) with bring-your-own operators.
+- **Response functions** — [`optical_conductivity`](@ref) (regular ``\operatorname{Re}\sigma_{\alpha\beta}(\omega>0)``),
+  [`dynamical_structure_factor`](@ref) (``S(\mathbf{q},\omega)``, including the nIXS spectrum), and
+  [`kubo_response`](@ref) (full complex retarded Kubo susceptibility ``\chi_{ab}(\omega)``).
 
 Every entry point returns a [`SpectraTensor`](@ref): a tensor of spectra over an ω grid,
 with HDF5 round-trip and a shared broadening convention (Lorentzian FWHM `Γ`) and unified
-scalar frequency ``z = \omega + E_g + i\Gamma/2`` and resolvent ``(zI - H)^{-1}`` (see the [Conventions](@ref) appendix). The Lanczos-backed
-core-level spectra (XAS/RIXS/FY) additionally carry the block-Lanczos chunks, so they can be
-re-broadened and polarization-sliced without recomputing ([`re_broaden_table`](@ref)); the
-response wrappers ([`optical_conductivity`](@ref), [`dynamical_structure_factor`](@ref))
-return an already-evaluated algebraic tensor (`chunks = nothing`), so `re_broaden_table` does
-not apply to them — re-run with a new `Γ` instead.
+scalar frequency ``z = \omega + E_g + i\Gamma/2`` and resolvent ``(zI - H)^{-1}`` (see the [Conventions](@ref) appendix). Zero-temperature [`xas`](@ref) and [`rixs`](@ref) retain their Lanczos chunks, so they can be polarization-contracted without recomputing and re-broadened ([`re_broaden`](@ref), [`re_broaden_table`](@ref); along the energy-loss axis for `rixs`). [`fluorescence_yield`](@ref), thermal spectra (`temperature = …`), and the response wrappers ([`optical_conductivity`](@ref), [`dynamical_structure_factor`](@ref), [`kubo_response`](@ref)) return already-evaluated tensors (`chunks = nothing`).
 
 ## Spectroscopy from eigenstates
 
@@ -61,35 +56,32 @@ calculations.
 
 ## X-ray absorption (XAS)
 
-XAS evaluates ``I(\omega) = -\tfrac{1}{\pi}\operatorname{Im}\langle g|T^\dagger (\omega + E_g - H + i\Gamma/2)^{-1} T|g\rangle`` for a transition
-operator `T` (a Cartesian [`dipole`](@ref) component) acting on the ground state ``|g\rangle``.
-The Hamiltonian `H` is the *final-state* Hamiltonian (with the core hole); ``|g\rangle`` is the
-initial ground state embedded into the final-state basis.
+XAS evaluates the response ``\chi_{ab}(\omega) = \langle g|T_a^\dagger (\omega + E_g - H + i\Gamma/2)^{-1} T_b|g\rangle`` for transition
+operators `T` (Cartesian [`dipole`](@ref) components) acting on the ground state ``|g\rangle`` (with normalized spectral density ``-\tfrac{1}{\pi}\operatorname{Im}\chi``).
+`H` is the *core-hole* Hamiltonian on `basis_xas`, while ``|g\rangle`` lives on `basis_gs` (connected directly via `initial_basis = basis_gs`, or embedded into a union basis with [`embed`](@ref)).
 
 ```julia
 # (Illustrative — the full runnable workflow is examples/05_nio_xas.jl and the
 #  NiO tutorial. T = dipole(m, :Ni_2p => :Ni_3d) is built in the Multiplets chapter.)
-gs   = eigen(H_GS, basis_gs; n = 1)
-psi0 = embed(gs.vectors[:, 1], basis_gs => basis_xas)
-H_xas = assemble(compile(H_XAS, basis_xas), basis_xas)
+gs    = eigen(H_GS, basis_gs; n = 1)
+H_xas = assemble(H_XAS, basis_xas)
 
 T = dipole(m, :Ni_2p => :Ni_3d)          # the full Cartesian vector [T_x, T_y, T_z]
-spec = xas(H_xas, basis_xas, T, psi0;    # ⇒ polarisation tensor χ_ab(ω), shape (3, 3, n_ω)
-           omega_grid = range(-15, 25; length = 801),
-           Gamma      = 0.6,
-           Eg         = gs.values[1])
+spec = xas(H_xas, basis_xas, T, gs;      # ⇒ polarisation tensor χ_ab(ω), shape (3, 3, n_ω)
+           initial_basis = basis_gs,
+           omega_grid    = range(-15, 25; length = 801),
+           Gamma         = 0.6)
 ```
 
-Pass a **single** operator (e.g. `Tz`) and `spec.tensor` is the scalar complex response
-(`-imag` of it is the absorption). Pass the **whole vector** `T` and `xas` returns the full
+Pass a **single** operator (e.g. `T[3]`) and `spec.tensor` is the 1-D complex response
+(`polarise(spec_scalar)` returns `-imag.(spec_scalar.tensor)`). Pass the **whole vector** `T` and `xas` returns the `(3, 3, n_ω)`
 **polarisation tensor** ``\chi_{ab}(\omega)``. Any polarisation then follows from one
 contraction with [`polarise`](@ref): for a unit Jones vector ``\boldsymbol\varepsilon``,
-``I(\omega) = -\operatorname{Im}\sum_{ab}\varepsilon_a^{*}\chi_{ab}(\omega)\varepsilon_b``.
+`polarise(spec, ε)` returns ``-\operatorname{Im}\sum_{ab}\varepsilon_a^{*}\chi_{ab}(\omega)\varepsilon_b`` (divide by ``\pi`` when normalized spectral density is desired).
 
 ```julia
 polarise(spec, [0, 0, 1])               # linear ∥ z
 polarise(spec, [1, im, 0] / sqrt(2))    # circular (right) → XMCD against its conjugate
-polarise(spec)                          # for a scalar-T result: just −Im(tensor)
 ```
 
 Linear dichroism is two real ``\boldsymbol\varepsilon``; XMCD is the difference of the two
@@ -136,7 +128,11 @@ The basis and solver vectors remain explicit. Choose this backend when avoiding
 matrix storage is useful; sparse propagation can be faster when the matrix fits.
 See [Matrix-free Calculations](@ref) for a runnable introduction.
 
-Rectangular transitions connect distinct initial and propagation bases directly:
+Symbolic transitions also connect distinct conserved sectors directly via
+`initial_basis` (and `intermediate_basis` on `rixs`, or `final_basis` on
+`fluorescence_yield`), assembling rectangular transition actions without a union
+basis. Prebuilt rectangular matrices or matrix-free transition actions work the
+same way:
 
 ```julia
 H_int = matrixfree(H_intermediate, basis_int)
@@ -212,48 +208,29 @@ S_w   = weighted_sum([S, S_spin], [0.7, 0.3])   # arbitrary weights
 (round(maximum(S_avg.tensor); digits = 4), round(maximum(S_w.tensor); digits = 4))
 ```
 
-[`optical_conductivity`](@ref) returns the regular part ``\operatorname{Re}\sigma_{\alpha\beta}(\omega>0) = (1 - e^{-\omega/T})\,\dfrac{-\operatorname{Im}\Lambda_{\alpha\beta}}{\omega V}`` from a bring-your-own current operator `j` (the Drude /
-diamagnetic weight is not included). Both wrappers take the finite-`T` path via `T=…`
-(thermal average over the low-lying states); see [Responses](@ref) for the underlying
-[`correlator`](@ref).
+[`optical_conductivity`](@ref) returns the regular part ``\operatorname{Re}\sigma_{\alpha\beta}(\omega>0) = (1 - e^{-\omega/T})\,\dfrac{-\operatorname{Im}\Lambda_{\alpha\beta}}{\omega V}`` from a bring-your-own current operator `j` (excluding the Drude / diamagnetic weight). For multi-operator vectors, both `dynamical_structure_factor` and `optical_conductivity` take elementwise ``-\operatorname{Im}`` across the response matrix. When you need the full complex retarded susceptibility ``\chi_{ab}(\omega)`` (including commutator weights and off-diagonal phase), call [`kubo_response`](@ref):
+
+```@example spec
+χ = kubo_response(Hsp, b, [O_q, O_spin], [O_q, O_spin];
+                  temperature = 0.0,
+                  omega_grid  = range(-8.0, 8.0; length = 201),
+                  Gamma       = 0.3)
+size(χ.tensor)
+```
 
 ## Threading in spectroscopy
 
-[`xas`](@ref), [`rixs`](@ref), and [`fluorescence_yield`](@ref) accept
-`threaded=:auto` (the default), `threaded=true`, or `threaded=false`. This controls
-Hamiltonian products and supported block full reorthogonalization,
-including nested recursions and thermal averages. Automatic mode uses workers
-for sufficiently large sparse products, preserves the threading choice of
-matrix-free actions, and applies a conservative per-block work floor to
-reorthogonalization. `true` requests these row kernels on the available default
-pool (possibly one worker); `false` keeps both serial. The two ordered projection
-passes over stored blocks are preserved, although row partitioning can change
-floating-point summation. Unsupported/wider arithmetic retains the serial path;
-the scalar-specialized recurrence retains its existing reorthogonalization.
-
-[`optical_conductivity`](@ref) and [`dynamical_structure_factor`](@ref) forward
-the same control to their underlying response calculation. [`kubo_response`](@ref)
-applies it to sparse products in a partial eigensolve; its full dense eigensolve
-and eigenstate-pair sum retain their existing execution paths.
-
-```julia
-spec = xas(H_xas, basis_xas, T, psi0; Eg, threaded = false)
-result = rixs(H_final, H_intermediate, basis, T_in, T_out, psi0;
-              Eg, threaded = true)
-```
-
-Start Julia with, for example, `--threads=4` to provide four workers. This
-setting is separate from basis/assembly scheduling and BLAS thread counts; it
-does not create additional Julia threads. A calculation prepares the sparse
-action once and reuses it across incident energies or initial states. Keep its
-Hamiltonians fixed until the calculation returns. See
-[Multiplication threads](@ref) in the ED manual for the solver setting.
+All spectroscopy entry points accept `threaded = :auto` (default), `true`, or
+`false` to control sparse/matrix-free Hamiltonian products and block
+reorthogonalization during Lanczos propagation (and partial eigensolves in
+`kubo_response`). Start Julia with worker threads (e.g. `julia --threads=4`) to
+enable parallel products; see [Multiplication threads](@ref) in the ED manual.
 
 ## Restriction-resolved partial excitations
 
-To decompose a spectrum into final-state channels (e.g. the ``d^9`` vs ``d^{10}\underline{L}`` contributions of a
-charge-transfer system, or ``t_{2g}``/``e_g`` channels), pass a `restrictions` predicate to
-[`xas`](@ref)/[`rixs`](@ref): the Lanczos recursion applies it after every matvec, projecting
+To decompose a spectrum into propagation channels (e.g. the ``d^9`` vs ``d^{10}\underline{L}`` contributions of a
+charge-transfer system, or ``t_{2g}``/``e_g`` channels), pass `restrictions` to
+[`xas`](@ref) (or `restrictions_intermediate` / `restrictions_final` to [`rixs`](@ref)): the Lanczos recursion applies it after every matvec, projecting
 the propagated state into the chosen sector — an *in-recursion* projection of the final-state
 dynamics, not a post-hoc filter of the result. The partials sum to the total only when the
 restriction is a conserved sector of `H` (otherwise restricting cuts the inter-sector
@@ -263,18 +240,18 @@ final-state `nshells(m, :Ni_3d) == 9` channel of the L-edge).
 ## Finite temperature
 
 The **neutral same-sector response wrappers** —
-[`optical_conductivity`](@ref) and [`dynamical_structure_factor`](@ref) — accept a `T` keyword
-(with `k_B = 1`; not to be confused with the transition-operator argument `T` of the
-core-level functions). It replaces the single ground-state expectation by a
-Boltzmann-weighted sum over the low-lying eigenstates (degeneracy-complete truncation). The
-thermal machinery lives in [`correlator`](@ref) and is described in the [Responses](@ref)
-chapter.
+[`optical_conductivity`](@ref), [`dynamical_structure_factor`](@ref), and
+[`kubo_response`](@ref) — accept `temperature = …` (in energy units with
+``k_B = 1``; `T = …` is also accepted on `optical_conductivity` and
+`dynamical_structure_factor`), replacing the single ground-state expectation by
+a Boltzmann-weighted sum over low-lying eigenstates (degeneracy-complete
+truncation; see [Responses](@ref)).
 
-For XAS, RIXS, and fluorescence yield, pass an eigensystem as the initial-state
-argument and set `temperature=…` (also with `k_B = 1`). Supply explicit frequency
-grids so the spectra from each initial state are evaluated on common axes before
-Boltzmann averaging. `N_states` and `degen_tol` control the retained ensemble;
-`threaded` has the same meaning as for a single initial state.
-The eigensystem's vectors must live in the propagation basis; use [`embed`](@ref)
-when the initial basis differs. Thermal averaging returns a grid tensor without
-retained Lanczos chunks, so re-broadening requires another calculation.
+For `xas`, `rixs`, and `fluorescence_yield`, pass an `Eigen` or `Eigenstates`
+with enough low-lying states (`n = N_states`; include at least one extra state
+beyond the retained window if you want an automatic cutoff-weight warning) and
+set `temperature = …` along with explicit frequency grids. When using separate sectors (`initial_basis =
+basis_gs` or an [`Eigenstates`](@ref) solve), initial states live on `basis_gs`
+directly; on a shared union basis, embed the eigenvector columns first. Thermal
+averaging evaluates on the common grid (`chunks = nothing`), so re-broadening
+requires a new evaluation.

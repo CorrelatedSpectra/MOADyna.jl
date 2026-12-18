@@ -1,12 +1,21 @@
 using Test
 using MOADyna
 
+# Pkg.test(test_args=["ed", "responses"]) runs selected groups in suite order.
+available = ("units", "algebra", "tightbinding", "bases", "shells", "quantyio",
+             "ed", "pointgroups", "diagnostics", "atomicparameters", "responses",
+             "spectroscopy", "gradients", "aqua", "threaded_controls", "readme")
+groups = isempty(ARGS) ? available : lowercase.(ARGS)
+unknown = setdiff(groups, available)
+isempty(unknown) || throw(ArgumentError(
+    "Unknown test groups $(join(unknown, ", ")). Choose from $(join(available, ", "))."))
+
 @testset "MOADyna" begin
-    @testset "Units" begin
+    "units" in groups && @testset "Units" begin
         include("units/test_units.jl")
     end
 
-    @testset "Algebra" begin
+    "algebra" in groups && @testset "Algebra" begin
         include("algebra/test_sites.jl")
         include("algebra/test_hilbert.jl")
         include("algebra/test_operators.jl")
@@ -21,9 +30,9 @@ using MOADyna
         include("algebra/test_operator_io.jl")
     end
 
-    include("tightbinding/runtests.jl")
+    "tightbinding" in groups && include("tightbinding/runtests.jl")
 
-    @testset "Bases" begin
+    "bases" in groups && @testset "Bases" begin
         include("bases/test_encoding.jl")
         include("bases/test_basis.jl")
         include("bases/test_restriction.jl")
@@ -38,18 +47,16 @@ using MOADyna
         include("bases/test_embed.jl")
     end
 
-    @testset "Shells" begin
-        include("shells/runtests.jl")
-    end
+    "shells" in groups && include("shells/runtests.jl")
 
-    @testset "QuantyIO" begin
+    "quantyio" in groups && @testset "QuantyIO" begin
         include("quantyio/test_parser.jl")
         include("quantyio/test_builder.jl")
         include("quantyio/test_wavefunction.jl")
         include("quantyio/test_hubbard_dimer.jl")
     end
 
-    @testset "ED" begin
+    "ed" in groups && @testset "ED" begin
         include("ed/test_eigen.jl")
         include("ed/test_matrixfree_eigen.jl")
         include("ed/test_selected_eigen.jl")
@@ -60,19 +67,20 @@ using MOADyna
         include("ed/test_hubbard_holstein.jl")
     end
 
-    @testset "PointGroups" begin
+    "pointgroups" in groups && @testset "PointGroups" begin
         include("pointgroups/test_group.jl")
     end
 
-    include("diagnostics/runtests.jl")
+    "diagnostics" in groups && include("diagnostics/runtests.jl")
 
-    @testset "AtomicParameters" begin
+    "atomicparameters" in groups && @testset "AtomicParameters" begin
         include("atomic_parameters/runtests.jl")
     end
 
-    include("responses/runtests.jl")
+    "responses" in groups && include("responses/runtests.jl")
 
-    @testset "Spectroscopy" begin
+    "spectroscopy" in groups && @testset "Spectroscopy" begin
+        include("spectroscopy/fixtures.jl")
         include("spectroscopy/test_types.jl")
         include("spectroscopy/test_defaults.jl")
         include("spectroscopy/test_kwarg_aliases.jl")
@@ -85,14 +93,13 @@ using MOADyna
         include("spectroscopy/test_rixs_solver.jl")
         include("spectroscopy/test_fluorescence_yield.jl")
         include("spectroscopy/test_matrixfree.jl")
-        include("spectroscopy/test_conductivity.jl")
-        include("spectroscopy/test_structure_factor.jl")
+        include("spectroscopy/test_one_sided_observables.jl")
         include("spectroscopy/test_finite_T_spectra.jl")
         include("spectroscopy/test_kubo.jl")
-        include("spectroscopy/test_threaded_kubo.jl")
     end
 
-    @testset "Gradients" begin
+    "gradients" in groups && @testset "Gradients" begin
+        include("gradients/fixtures.jl")
         include("gradients/test_affine_model.jl")
         include("gradients/test_matrixfree.jl")
         include("gradients/test_groundstate_grad.jl")
@@ -103,9 +110,10 @@ using MOADyna
         include("gradients/test_clustered_measure.jl")
         include("gradients/test_forward_fidelity.jl")
         include("gradients/test_fit_spectrum.jl")
+        include("gradients/test_plots_ext.jl")
     end
 
-    include("test_aqua.jl")
-    include("test_threaded_controls.jl")
-    include("test_readme.jl")
+    "aqua" in groups && include("test_aqua.jl")
+    "threaded_controls" in groups && include("test_threaded_controls.jl")
+    "readme" in groups && include("test_readme.jl")
 end

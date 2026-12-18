@@ -5,6 +5,44 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `cluster_orbitals` and `lift_spin` connect Wannier models to shell Hamiltonians.
+  `to_real` supports multiple shells and custom orbital order, and `onebody`
+  accepts matrices on selected shells.
+- XAS, RIXS and fluorescence yield accept symbolic transitions between different sectors.
+- XAS gradients support sparse embeddings, rectangular transitions, circular
+  polarization and isolated ground multiplets that remain degenerate to first order.
+
+### Changed
+
+- Use `MOADyna.TightBinding` for `read_vaspkit_bands` and `read_wien2k_bands`,
+  and `MOADyna.QuantyIO` for `ParsedOperator`, `ParsedTerm`, `parse_quanty_operator`
+  and `build_operator`. The high-level Quanty readers remain available from `MOADyna`.
+- RIXS and fluorescence yield reuse the intermediate Lanczos pass for a single
+  initial state on automatic grids. HDF5 spectra now store Lanczos blocks compactly
+  and retain compatibility with older files.
+
+### Removed
+
+- Inactive `Defaults.min_iter`, `max_iter` and `deflate_tol` fields. Set these
+  controls directly through `block_lanczos` or `correlator`.
+
+### Fixed
+
+- Sites with more than 64 fermion modes now pack correctly across machine words.
+  Embedding rejects incompatible bases.
+- Corrected fermion signs for reordered Quanty modes, Slater integral ranks and
+  crystal-field projections in rotated point groups.
+- Improved eigensolver precision and handling of degenerate levels. Lanczos
+  stopping criteria respect source scaling and energy units.
+- Corrected removal-channel indices in matrix Green’s functions and spurious
+  singularities in real-frequency continued fractions.
+- Thermal spectra retain the weights of dark states. Spectrum files preserve
+  nonuniform grids, and constant broadening works after tabulated broadening.
+- Wannier readers skip redundant center data in companion files.
+- Spectrum fitting avoids overflow when squaring integer weights.
+
 ## [0.3.5] — 2026-10-19
 
 ### Added

@@ -1,7 +1,16 @@
-# Single-column specialization of the block recurrence. Only operators with
-# a known efficient vector action opt in; arbitrary matrix-only operators keep
-# the existing block path. An applicable three-argument mul! is insufficient:
-# LinearAlgebra provides a generic fallback even for unsupported operators.
+# The recurrence is normalized. Its exhaustion scale depends only on energies.
+@inline function _lanczos_exhaustion(scale, diagonal, previous, residual)
+    scale = max(scale, diagonal + previous + residual)
+    return scale, iszero(residual) || residual < eps(typeof(scale)) * scale
+end
+
+@inline _deflation_threshold(tol, first_norm, pivot) = tol * (isnan(first_norm) ? pivot : first_norm)
+
+@inline function _lanczos_soft_stop(β, β1, count, tol, min_iter)
+    β < tol * β1 || return 0, false
+    return count + 1, count + 1 >= min_iter
+end
+
 _scalar_lanczos_type(::Type{T}) where {T} =
     T <: Union{Float32,Float64,ComplexF32,ComplexF64}
 
@@ -28,7 +37,7 @@ function _scalar_lanczos(action, X::Matrix{T}, source_norm;
     V_blocks = keep_history ? Matrix{T}[reshape(copy(q), :, 1)] : Matrix{T}[]
     β_prev = zero(T)
     β1_norm = oftype(source_norm, NaN)
-    initial_threshold = deflate_tol * source_norm
+    action_scale = zero(source_norm)
     consecutive = 0
     converged = false
     n_iter = 0
@@ -60,15 +69,9 @@ function _scalar_lanczos(action, X::Matrix{T}, source_norm;
         n_iter = k
 
         # Exhaustion and relative deflation both stop before appending beta.
-        # Dispatch guarantees a positive initial threshold, so an exactly
-        # zero work vector never reaches normalization.
         β_norm = norm(work)
-        if β_norm < initial_threshold
-            converged = true
-            break
-        end
-        β_threshold = deflate_tol * (isnan(β1_norm) ? β_norm : β1_norm)
-        if β_norm < β_threshold
+        action_scale, exhausted = _lanczos_exhaustion(action_scale, abs(α_k), abs(β_prev), β_norm)
+        if exhausted || β_norm < _deflation_threshold(deflate_tol, β1_norm, β_norm)
             converged = true
             break
         end
@@ -78,16 +81,8 @@ function _scalar_lanczos(action, X::Matrix{T}, source_norm;
         if k == 1
             β1_norm = β_norm
         end
-        if β_norm < tol * β1_norm
-            consecutive += 1
-            if consecutive >= min_iter
-                converged = true
-                # Soft-stop retains beta_k but not the candidate q_(k+1).
-                break
-            end
-        else
-            consecutive = 0
-        end
+        consecutive, converged = _lanczos_soft_stop(β_norm, β1_norm, consecutive, tol, min_iter)
+        converged && break
 
         work ./= β_norm
         q_prev, q, work = q, work, q_prev

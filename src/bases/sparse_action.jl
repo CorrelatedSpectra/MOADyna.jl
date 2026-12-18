@@ -42,18 +42,17 @@ function _SparseRowAction(A::SparseMatrixCSC{T,Ti};
     return _SparseRowAction{T,Ti,conjugate}(A, storage, chunks)
 end
 
-function _prepare_action(H::_SparseRowAction; nrhs::Int = 1, threaded = :auto)
+function _prepare_action(H::_SparseRowAction; threaded = :auto)
     _validate_threading(threaded)
     return threaded === false ? H.parent : H
 end
 
 # Conservative single-RHS floors from physical-core sweeps. An interactive
-# caller pays an extra handoff to the worker pool at every product. Ignore the
-# initial nrhs for selection: block deflation can later leave just one column.
+# caller pays an extra handoff to the worker pool at every product. Block
+# deflation can leave just one column, so selection uses single-column costs.
 const _SPARSE_ACTION_MIN_NNZ = 100_000
 const _SPARSE_ACTION_INTERACTIVE_MIN_NNZ = 1_500_000
-function _prepare_action(H::SparseMatrixCSC{T}; nrhs::Int = 1,
-                                threaded = :auto) where
+function _prepare_action(H::SparseMatrixCSC{T}; threaded = :auto) where
         {T<:Union{Float32,Float64,ComplexF32,ComplexF64}}
     _validate_threading(threaded)
     threaded === false && return H
@@ -85,47 +84,13 @@ function _mul_sparse_rows!(Y, A::_SparseRowAction{T,Ti,C}, X,
     return nothing
 end
 
-function _sparse_mul!(Y, A::_SparseRowAction, X, alpha, beta)
-    Base.require_one_based_indexing(Y, X)
-    size(X, 1) == size(A, 2) && size(Y, 1) == size(A, 1) &&
-        size(Y, 2) == size(X, 2) ||
-        throw(DimensionMismatch("sparse action: incompatible input/output dimensions"))
-    Base.mightalias(Y, X) &&
-        throw(ArgumentError("sparse action: output must not alias the input"))
-    (Base.mightalias(Y, A.parent) || Base.mightalias(Y, A.row_storage)) &&
-        throw(ArgumentError("sparse action: output must not alias matrix storage"))
-    if iszero(alpha)
-        if iszero(beta)
-            fill!(Y, zero(eltype(Y)))
-        else
-            Y .*= beta
-        end
-        return Y
-    end
+_aliases_storage(Y, A::_SparseRowAction) =
+    Base.mightalias(Y, A.parent) || Base.mightalias(Y, A.row_storage)
+
+function _mul_rows!(Y, A::_SparseRowAction, X, alpha, beta)
     @tasks for rows in A.chunks
         @set scheduler = :dynamic
         _mul_sparse_rows!(Y, A, X, alpha, beta, rows)
     end
     return Y
-end
-
-# Specialize the dense Krylov RHS types only. Broader AbstractMatrix RHS
-# methods intersect structured-matrix multiplication on supported Julia 1.10.
-LinearAlgebra.mul!(Y::StridedVector, A::_SparseRowAction, X::StridedVector,
-                   alpha::Number, beta::Number) = _sparse_mul!(Y, A, X, alpha, beta)
-LinearAlgebra.mul!(Y::StridedMatrix, A::_SparseRowAction, X::StridedMatrix,
-                   alpha::Number, beta::Number) = _sparse_mul!(Y, A, X, alpha, beta)
-LinearAlgebra.mul!(Y::StridedVector, A::_SparseRowAction, X::StridedVector) =
-    _sparse_mul!(Y, A, X, true, false)
-LinearAlgebra.mul!(Y::StridedMatrix, A::_SparseRowAction, X::StridedMatrix) =
-    _sparse_mul!(Y, A, X, true, false)
-
-function Base.:*(A::_SparseRowAction{T}, x::StridedVector{S}) where {T,S}
-    y = Vector{promote_type(T,S)}(undef, size(A, 1))
-    return mul!(y, A, x)
-end
-
-function Base.:*(A::_SparseRowAction{T}, X::StridedMatrix{S}) where {T,S}
-    Y = Matrix{promote_type(T,S)}(undef, size(A, 1), size(X, 2))
-    return mul!(Y, A, X)
 end

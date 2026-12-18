@@ -68,7 +68,7 @@ Base.:+(α::Number, a::OperatorSum) = a + α
 Base.:-(a::OperatorSum, α::Number) = a + (-α)
 Base.:-(α::Number, a::OperatorSum) = (-a) + α
 
-# --- Multiplication: Cartesian product of terms, with Tier-2 canonicalization ---
+# --- Multiplication and normal ordering ---
 
 function Base.:*(a::OperatorSum{T₁}, b::OperatorSum{T₂}) where {T₁, T₂}
     T = promote_type(T₁, T₂)
@@ -132,9 +132,7 @@ _zero_spin_transition(e::LadderEntry{SpinSite{S}}) where {S} =
 """
     add_hc(a::OperatorSum) -> OperatorSum
 
-Returns `a + a'`. Convenience for the very common "+h.c." pattern in
-Hamiltonian construction. **Not** the Hermitian conjugate (that's `'`
-or `adjoint(a)`).
+Return `a + a'` to include a term and its Hermitian conjugate.
 """
 add_hc(a::OperatorSum) = a + adjoint(a)
 
@@ -143,13 +141,14 @@ add_hc(a::OperatorSum) = a + adjoint(a)
 """
     chop(a::OperatorSum; tol=1e-12) -> OperatorSum
 
-Return a new `OperatorSum` containing every term of `a` whose coefficient
-magnitude satisfies `|coefficient| ≥ tol`; terms with `|coefficient| < tol`
-are dropped. Extends `Base.chop` for operator algebra.
+Keep terms whose coefficient magnitude is at least `tol`. Coefficients
+and the nonnegative tolerance must be finite.
 """
 function Base.chop(a::OperatorSum{T}; tol = 1e-12) where {T}
+    isfinite(tol) && tol >= 0 || throw(ArgumentError("tol must be finite and nonnegative"))
     out = OperatorSum{T}()
     for term in a
+        isfinite(term.coefficient) || throw(ArgumentError("chop requires finite coefficients"))
         abs(term.coefficient) >= tol && (out.terms[term.chain] = term)
     end
     return out
@@ -168,7 +167,7 @@ function Base.:(==)(a::OperatorSum, b::OperatorSum)
 end
 
 """
-    isapprox(a::OperatorSum, b::OperatorSum; atol=1e-10, rtol=…) -> Bool
+    isapprox(a::OperatorSum, b::OperatorSum; atol=0, rtol=…) -> Bool
 
 Term-by-term coefficient comparison up to tolerance. Two sums are approximately
 equal iff every chain present in either operand has matching coefficients

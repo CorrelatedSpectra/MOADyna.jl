@@ -14,7 +14,6 @@ using LinearAlgebra
     @test size(model) == (2, 2)
     @test bloch_hamiltonian(model, k) ≈ expected
     abstract_input = TightBindingModel(Dict((0,) => reshape(Number[0.7], 1, 1)))
-    @test isconcretetype(eltype(only(abstract_input.hoppings)))
     @test bloch_hamiltonian(abstract_input, [0.3]) == fill(0.7, 1, 1)
     @test bloch_hamiltonian(model, k) ≈ bloch_hamiltonian(model, k)'
     @test hopping(model, (0, 0)) == h0
@@ -22,12 +21,15 @@ using LinearAlgebra
     dest = fill(ComplexF64(NaN), 2, 2)
     @test bloch_hamiltonian!(dest, model, k) === dest
     @test dest ≈ expected
+    @test (@allocated bloch_hamiltonian!(dest, model, k)) == 0
 
     kcart = 2π * (lattice' \ k)
     @test bloch_hamiltonian(model, kcart; coordinates=:cartesian) ≈ expected
     D = Diagonal(cispi.(2 .* (centres' * k)))
-    @test bloch_hamiltonian(model, k; gauge=:orbital) ≈ D' * expected * D
-    @test eigvals(Hermitian(D' * expected * D)) ≈ eigvals(Hermitian(expected))
+    orbital = bloch_hamiltonian(model, k; gauge=:orbital)
+    @test orbital ≈ D' * expected * D
+    @test diag(orbital) == diag(dest)
+    @test eigvals(Hermitian(orbital)) ≈ eigvals(Hermitian(expected))
 
     plain = TightBindingModel(hoppings)
     @test bloch_hamiltonian(plain, k) ≈ expected

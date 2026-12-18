@@ -1,4 +1,4 @@
-@testset "canonicalization (Tier 2)" begin
+@testset "Canonical ordering" begin
 
     s = FermionSite{2}(:s)
     t = FermionSite{2}(:t)
@@ -102,7 +102,7 @@
         @test op == expected
     end
 
-    @testset "spin operators (Tier 2 punt on same-site)" begin
+    @testset "Spin order within and across sites" begin
         sp1 = SpinSite{1//2}(:sp1)
         sp2 = SpinSite{1//2}(:sp2)
 
@@ -110,6 +110,9 @@
         op = Sx(sp2, 1//2) * Sx(sp1, 1//2)
         expected = Sx(sp1, 1//2) * Sx(sp2, 1//2)
         @test op == expected
+
+        x, y, z = Splus(sp1, -1//2), Sz(sp2, 1//2), Sx(sp1, 1//2)
+        @test (x * y) * z == x * (y * z)
 
         # Same site: leave in user order
         op1 = Splus(sp1, 1//2) * Sminus(sp1, 1//2)

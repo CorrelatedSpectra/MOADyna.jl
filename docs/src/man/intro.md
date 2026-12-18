@@ -49,12 +49,12 @@ parameters the pipeline consumes.
    Lanczos / Pole / Grid representations.
 5. **[Spectroscopy](@ref)** (`Spectroscopy`) — [`xas`](@ref), [`rixs`](@ref),
    [`fluorescence_yield`](@ref), [`optical_conductivity`](@ref),
-   [`dynamical_structure_factor`](@ref).
+   [`dynamical_structure_factor`](@ref), [`kubo_response`](@ref).
 
 **The model construction tools** — these sit beside the pipeline, producing the
 operators and parameters it runs on:
 
-- **[TightBinding](@ref)** (`TightBinding`) — Wannier90 Hamiltonians and crystal geometry,
+- **[Tight-binding & Wannier90](@ref)** (`TightBinding`) — Wannier90 Hamiltonians and crystal geometry,
   band comparisons, finite clusters, supercells, and ligand rotations. The resulting
   one-electron matrices enter the operator algebra through [`onebody`](@ref).
 - **[Multiplets & Standard Operators](@ref)** (`Shells`) — the `ShellModel` registry and every
@@ -66,6 +66,8 @@ operators and parameters it runs on:
   reference-verified character tables, supplying the irrep-projected crystal fields.
 - **[Atomic Parameters](@ref)** (`AtomicParameters`) — Slater–Condon ``F^{k}``/``G^{k}``,
   ``\zeta``, ``\langle r^{k}\rangle`` for transition-metal and lanthanide ions.
+- **[Gradients](@ref)** (`MOADyna.Gradients`) — analytic forward-mode parameter sensitivities,
+  pullbacks, and `Optim.jl`-backed fitting for zero-temperature XAS models.
 
 ## Where to start
 

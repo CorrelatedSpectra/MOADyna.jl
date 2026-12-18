@@ -44,17 +44,25 @@ assigned to the wrong ranks.
 dictionary contains. Every result records its `provenance` (`:Haverkort_thesis_2005` for the
 static set) so the source of every number is traceable — important for reproducibility.
 
-## Configurations outside the static set
+## Configurations outside the static set and radial wavefunctions
 
 For a configuration not in the dictionary, `atomic_parameters(element, configuration;
-cowan = path)` shells out to a local Cowan `RCN` binary to compute the integrals. The
-Cowan path is opt-in (the static dictionary is the default and needs no external tools); see
-the function docstring for the runner options.
+cowan = path)` (or `ENV["MOADYNA_COWAN"]`) invokes a local Cowan `RCN` binary to
+compute the integrals. When a Cowan binary is available,
+[`radial_wavefunction`](@ref)`(element, configuration)` also extracts the
+Hartree–Fock reduced radial functions ``P_{n\ell}(r) = r\,R_{n\ell}(r)`` on
+RCN's logarithmic Bohr mesh for evaluating nIXS Bessel moments with
+[`radial_integral`](@ref).
 
-## Units and conventions
+## Units and scaling
 
-``F^k``, ``G^k``, and ``\zeta`` are in eV; ``\langle r^k\rangle`` is in ``\text{Å}^k``. These are the *atomic* (unscaled)
-Hartree–Fock values — the customary ~80% reduction of the ``F^k``/``G^k`` to mimic
-configuration-interaction screening is a modeling choice left to the caller, not baked into
-the table. Note the radial moments here are the tabulated ``\langle r^k\rangle``; the momentum-dependent
-nIXS Bessel moments are a separate quantity computed with [`radial_integral`](@ref).
+``F^k``, ``G^k``, and ``\zeta`` are in eV; ``\langle r^k\rangle`` is in
+``\text{Å}^k``. By default (`scaling = :HF`), `atomic_parameters` returns raw
+atomic Hartree–Fock integrals; pass `scaling = :scaled_80` to apply the standard
+``0.8`` configuration-interaction screening factor to ``F^k\ (k > 0)`` and
+``G^k`` while leaving ``\zeta`` and ``\langle r^k\rangle`` unchanged:
+
+```@example atom
+p80 = atomic_parameters(:Ni, "3d8"; scaling = :scaled_80)
+(round(p80.Fdd.F2 / p.Fdd.F2; digits = 2), p80.zeta.d == p.zeta.d)
+```

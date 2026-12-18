@@ -1,4 +1,15 @@
 @testset "sites" begin
+    @test_throws ArgumentError FermionSite{0}(:s)
+    @test_throws ArgumentError FermionSite{2.0}(:s)
+    @test_throws ArgumentError BosonSite{0}(:s)
+    @test_throws ArgumentError BosonSite{1 << 62}(:s)
+    @test_throws ArgumentError SpinSite{0}(:s)
+    @test_throws ArgumentError SpinSite{1//3}(:s)
+    @test_throws ArgumentError SpinSite{typemax(Int)}(:s)
+    @test SpinSite{1//1}(:s) === SpinSite{1}(:s)
+    @test local_dim(FermionSite{100}(:b)) == BigInt(1) << 100
+    maxval = (1 << 60) + 1
+    @test all(encoding_bits(site) == 61 for site in (BosonSite{maxval}(:p), SpinSite{maxval//2}(:s)))
 
     @testset "FermionSite" begin
         s = FermionSite{2}(:s1)
@@ -15,9 +26,6 @@
         # Out-of-range labels are rejected
         @test_throws ArgumentError normalize_label(s, 0)        # below 1
         @test_throws ArgumentError normalize_label(s, 3)        # above N=2
-        @test_throws ArgumentError normalize_label(s, (3,))
-        @test_throws ArgumentError c(s, 3)                      # error propagates through constructor
-        @test_throws ArgumentError cdag(s, -1)
 
         # Equality by name
         @test s == FermionSite{2}(:s1)

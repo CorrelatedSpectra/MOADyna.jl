@@ -1,42 +1,22 @@
 # MOADyna examples
 
-Runnable, self-contained scripts. Each builds a model with the public API and
-prints (or writes) a result. Run from the repo root, e.g.:
+Runnable, self-contained scripts using the public API. Run any numbered example
+from the repository root:
 
 ```bash
 julia --project=. examples/01_hubbard_chain.jl
 ```
 
-## Current examples
-
-| Script | What it shows |
-|---|---|
-| `01_hubbard_chain.jl` | Hubbard chain — 4-site spinful Hubbard model (ED, ground state) |
-| `02_spin_chain.jl` | Spin-S Heisenberg chain — same code for any S |
-| `03_bose_hubbard.jl` | Bose-Hubbard chain — bosonic on-site interaction |
-| `04_holstein.jl` | Hubbard-Holstein — electron-phonon coupling on a chain (mixed fermion+boson basis) |
-| `05_nio_xas.jl` | NiO L₂,₃ XAS — native multiplet calculation |
-| `06_nio_rixs.jl` | NiO L₃ RIXS — native multiplet calculation |
-| `07_nio_xas_compact.jl` | NiO L₂,₃ XAS — compact-basis (n_2p = 5 only) workflow |
-| `08_nio_nixs.jl` | NiO 3d d-d nIXS — `nixs` multipole scattering operator → `S(q,ω)` |
-| `09_matrixfree.jl` | Matrix-free Hubbard ground state and response, with residual-controlled basis selection |
-| `10_wannier.jl` | Tight-binding bands, clusters, ligand rotations and supercells |
-| `la3ni2o7/` | DFT bands and bilayer-cluster XAS with separately downloaded inputs |
-
-## Future example ideas
-
-Demonstrations worth writing later (capability already present — these are
-worked examples, **not** new implementation targets):
-
-- **Electron–phonon (Holstein) RIXS / dynamical response.** Combines the
-  mixed fermion+boson Hamiltonian of `04_holstein.jl` with the spectroscopy of
-  `06_nio_rixs.jl`. Supported *by construction*: the e-ph Hamiltonian is
-  validated (`test/ed/test_hubbard_holstein.jl`, QuSpin cross-checks), and the
-  spectroscopy stack (`eigen`, `block_lanczos`, `cf_block`, `correlator`,
-  `xas`/`rixs`) is statistics-agnostic — it operates on the assembled
-  `SparseMatrixCSC` + `OperatorSum`, with Jordan-Wigner signs confined to the
-  fermionic branch of the assembly layer. So a RIXS / dynamical-correlator
-  example on a Holstein-coupled basis (phonon sidebands in the spectrum) only
-  needs writing, not new code. A small validation against a dense Lehmann
-  reference would also close the one untested path (no current test exercises
-  the Lanczos/spectroscopy route on a boson-containing basis).
+| Script | Description |
+|:---|:---|
+| `01_hubbard_chain.jl` | 4-site spinful Hubbard chain — operator algebra, conserved sector, sparse assembly, and ED |
+| `02_spin_chain.jl` | Spin-``S`` Heisenberg chain (`S = 1/2, 1, 3/2`) with `S(s1) ⋅ S(s2)` and `Sz_total == 0` ED |
+| `03_bose_hubbard.jl` | Bose–Hubbard chain with per-site occupation cutoff and fixed-boson-count ED |
+| `04_holstein.jl` | Hubbard–Holstein electron–phonon chain on a mixed fermion–boson basis |
+| `05_nio_xas.jl` | NiO ``L_{2,3}`` XAS — charge-transfer multiplet model across three Cartesian polarizations |
+| `06_nio_rixs.jl` | NiO ``L_3`` RIXS — two-step Kramers–Heisenberg ``(\omega_{\mathrm{in}}, \omega_{\mathrm{out}})`` map |
+| `07_nio_xas_compact.jl` | NiO ``L_{2,3}`` XAS — separate-sector (`n_2p = 6` → `n_2p = 5`) rectangular transitions |
+| `08_nio_nixs.jl` | NiO ``3d`` ``d\text{–}d`` nIXS — multipole plane-wave operator `nixs` and anisotropic ``S(\mathbf{q}, \omega)`` |
+| `09_matrixfree.jl` | Matrix-free Hubbard ground state, charge response, and residual-controlled basis selection |
+| `10_wannier.jl` | Tight-binding bands, geometric finite clusters, ligand-shell rotations, and supercells |
+| `la3ni2o7/` | WIEN2k/Wannier90 band comparison and bilayer ``\mathrm{La_3Ni_2O_7}`` cluster XAS (external dataset) |
