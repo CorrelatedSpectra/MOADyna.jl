@@ -1,26 +1,3 @@
-# src/shells/group_projected.jl
-#
-# Group-projected crystal-field operator on a shell.
-#
-# Wraps `MOADyna.PointGroups.expand_clm(G, ℓ, irrep_coeffs)` — which returns
-# the rank-k spherical-tensor expansion `[(k=k, m=m, coeff=A_km), ...]` —
-# and contracts it with the shell's `C^k_m` matrix elements (Wigner-Eckart)
-# to produce the second-quantized form
-#
-#     V = Σ_{k,m} A_{km}  Σ_{m_a, m_b, σ}  ⟨ℓ m_b | C^k_m | ℓ m_a⟩
-#                          c†(b, m_b, σ) c(b, m_a, σ).
-#
-# We re-use `MOADyna.PointGroups.Bkm_matrix(ℓ, k, m)` for the matrix
-# elements rather than re-deriving the Wigner-Eckart formula here. This
-# guarantees the C^k_m convention agrees with the one `expand_clm` uses
-# to *define* the A_km, so the round-trip is convention-consistent.
-#
-# Note on cross-module dependency: MOADyna.PointGroups is included AFTER
-# MOADyna.Shells in `src/MOADyna.jl`, so we cannot `using ..PointGroups` here
-# at module-load time. Resolution via `MOADyna.PointGroups.<name>` happens
-# inside the function body, which runs at call time when the
-# PointGroups submodule is fully loaded.
-
 """
     Akm(m::ShellModel, shell::Symbol, group::Symbol,
         irrep_coeffs::AbstractVector;
@@ -70,19 +47,15 @@ function Akm(m::ShellModel, shell::Symbol, group::Symbol,
     site = site_of(m, shell)
     ell  = ell_of(m, shell)
 
-    # Late-bound resolution: PointGroups is included after Shells in
-    # src/MOADyna.jl, so we look up these names at call time.
-    PG = getfield(parentmodule(@__MODULE__), :PointGroups)
-    G = PG.pointgroup(group)
-    clm_list = PG.expand_clm(G, ell, irrep_coeffs;
-                             experimental=experimental)
+    G = PointGroups.pointgroup(group)
+    clm_list = PointGroups.expand_clm(G, ell, irrep_coeffs; experimental)
 
     out = OperatorSum{ComplexF64}()
     for entry in clm_list
         k, m_q, A_km = entry.k, entry.m, entry.coeff
         iszero(A_km) && continue
         # ⟨ℓ m_b | C^k_m | ℓ m_a⟩ for all (m_a, m_b); rows = m_b, cols = m_a.
-        B = PG.Bkm_matrix(ell, k, m_q)
+        B = PointGroups.Bkm_matrix(ell, k, m_q)
         for (j, m_a) in enumerate(-ell:ell), (i, m_b) in enumerate(-ell:ell)
             ckme = B[i, j]
             iszero(ckme) && continue
@@ -150,12 +123,8 @@ function hop(m::ShellModel, shellA::Symbol, shellB::Symbol, group::Symbol;
     siteA = site_of(m, shellA)
     siteB = site_of(m, shellB)
 
-    # Late-bound resolution; mirrors `Akm` above.
-    PG = getfield(parentmodule(@__MODULE__), :PointGroups)
-    G  = PG.pointgroup(group)
-
-    # Multiplicity gate. Look up m_Γ via subduce.
-    sub = PG.subduce(G, ell)
+    G = PointGroups.pointgroup(group)
+    sub = PointGroups.subduce(G, ell)
     idx = findfirst(p -> first(p) === irrep, sub)
     idx === nothing && throw(ArgumentError(
         "hop: irrep :$irrep does not appear in subduce($(G.name), $ell); " *
@@ -169,7 +138,7 @@ function hop(m::ShellModel, shellA::Symbol, shellB::Symbol, group::Symbol;
     end
 
     # P[j, k] on the (2ℓ+1) spherical-harmonic basis. Hermitian, idempotent.
-    P = PG.project(G, irrep, ell)
+    P = PointGroups.project(G, irrep, ell)
 
     out = OperatorSum{ComplexF64}()
     n_orb = 2 * ell + 1

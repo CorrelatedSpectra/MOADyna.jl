@@ -49,7 +49,8 @@
         swap = Dict(0 => (:s, 2), 1 => (:s, 1), 2 => (:s, 3))
         dump(wave(3, "$a 110", "$a 101"))
         ψ = read_quanty_wavefunction(path, b, swap)
-        H = build_operator(parse_quanty_operator("C 1 A 2 | 1\nC 2 A 1 | 1"), h, swap)
+        parsed = MOADyna.QuantyIO.parse_quanty_operator("C 1 A 2 | 1\nC 2 A 1 | 1")
+        H = MOADyna.QuantyIO.build_operator(parsed, h, swap)
         @test ψ ≈ [-a, 0, a]
         @test assemble(H, b) * ψ ≈ ψ
         @test_throws ArgumentError read_quanty_wavefunction(path, b, i -> (:s, 1))

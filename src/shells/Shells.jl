@@ -53,6 +53,7 @@ using ..Algebra: c, cdag
 using ..Algebra: ParticleCount, Fermionic, n_fermion
 # Extend EagerBasis and basis with ShellModel overloads (import, NOT using).
 import ..Bases: EagerBasis, basis
+import ..PointGroups
 
 using LinearAlgebra: Hermitian, I, ishermitian, kron, opnorm, rank
 

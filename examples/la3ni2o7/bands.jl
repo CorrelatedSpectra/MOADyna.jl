@@ -29,7 +29,7 @@ function plot_bands(datadir, output)
     mkpath(output)
     model, _ = load_wannier(datadir)
     path, cartesian = dft_path(datadir, model)
-    dft = read_wien2k_bands(joinpath(datadir, "dft.spaghetti_ene");
+    dft = MOADyna.TightBinding.read_wien2k_bands(joinpath(datadir, "dft.spaghetti_ene");
                             energy_unit=:eV, path, atol=2e-5)
     # The source prints Cartesian k coordinates in bohr⁻¹ to five decimals.
     @assert maximum(abs, cartesian .* MOADyna.Units.bohr_angstrom -

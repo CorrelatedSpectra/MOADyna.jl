@@ -103,7 +103,7 @@ end
             0.0 1.0 0.7 0.8
             """)
         write(joinpath(dir, "KLABELS"), "K-Label Coordinate\nGAMMA 0.000\nX 1.000\n\n* Tip\n")
-        bands = read_vaspkit_bands(file)
+        bands = MOADyna.TightBinding.read_vaspkit_bands(file)
         @test bands.energies == [-1.0 -0.8 -0.6; 1.0 1.2 1.4]
         @test bands.path.labels == [1 => "GAMMA", 3 => "X"]
         @test bands.path.points === nothing
@@ -113,8 +113,8 @@ end
         spaghetti = joinpath(dir, "case.spaghetti_ene")
         write(spaghetti, "bandindex: 4\n0 0 0 0.0 0.1\n0.5 0 0 0.5 0.2\n\n" *
                          "bandindex: 5\n0 0 0 0.0 0.3\n0.5 0 0 0.5 0.4\n")
-        @test_throws ArgumentError read_wien2k_bands(spaghetti)
-        ry = read_wien2k_bands(spaghetti; energy_unit=:Ry)
+        @test_throws ArgumentError MOADyna.TightBinding.read_wien2k_bands(spaghetti)
+        ry = MOADyna.TightBinding.read_wien2k_bands(spaghetti; energy_unit=:Ry)
         @test ry.energies ≈ MOADyna.Units.convert_energy(1, :Ry => :eV) * [0.1 0.2; 0.3 0.4]
         @test ry.path.distance ≈ [0.0, 0.5/MOADyna.Units.bohr_angstrom]
         @test ry.path.points === nothing
@@ -133,16 +133,16 @@ end
             0 1 0.02
             """
         write(joinpath(dir, "case.insp"), insp)
-        ev = read_wien2k_bands(spaghetti)
+        ev = MOADyna.TightBinding.read_wien2k_bands(spaghetti)
         @test ev.energies == [0.1 0.2; 0.3 0.4]
         @test ev.metadata[:energy_reference] == :fermi
         spinfile = joinpath(dir, "case.spaghettiup_ene")
         cp(spaghetti, spinfile)
-        @test read_wien2k_bands(spinfile).energies == ev.energies
+        @test MOADyna.TightBinding.read_wien2k_bands(spinfile).energies == ev.energies
         no_reference = replace(insp, "1 0.5" => "0 999.0")
         write(joinpath(dir, "case.insp"), replace(no_reference, "-5.0 5.0 2" => "-5.0 5.0 1"))
-        @test !haskey(read_wien2k_bands(spaghetti).metadata, :fermi_energy_eV)
+        @test !haskey(MOADyna.TightBinding.read_wien2k_bands(spaghetti).metadata, :fermi_energy_eV)
         write(joinpath(dir, "case.insp"), no_reference)
-        @test_throws ArgumentError read_wien2k_bands(spaghetti)
+        @test_throws ArgumentError MOADyna.TightBinding.read_wien2k_bands(spaghetti)
     end
 end

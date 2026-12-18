@@ -21,7 +21,7 @@ function bilayer_cluster(model, orbital_atoms; radius=2.5)
     A = model.lattice
     atoms = model.metadata[:atoms].positions
     sites = cluster_sites(A, atoms; centres=[4, 5], neighbors=6:12, radius)
-    cluster = MOADyna.TightBinding.finite_cluster(model, sites, orbital_atoms)
+    cluster = finite_cluster(model, sites, orbital_atoms)
     positions = reduce(hcat, [atoms[:, site] + A*collect(cell) for (cell, site) in sites])
     return cluster, positions
 end
@@ -48,7 +48,7 @@ function interacting_cluster(h; Udd=6.0, Upd=7.5, Delta=0.5, slater_scale=0.8)
         end
     end
     transform = to_real(m, shells; order=(:xy, :xz, :yz, :x2y2, :z2))
-    spherical = transform * MOADyna.Shells.lift_spin(cubic) * transform'
+    spherical = transform * lift_spin(cubic) * transform'
     H_gs = onebody(spherical, m, shells; hermitian=true)
     Fdd = slater_scale .* (12.233, 7.597)
     for shell in (:NiA_3d, :NiB_3d)
